@@ -75,6 +75,17 @@ class LocalLLMClient:
         except Exception as exc:
             raise RuntimeError(f"failed to clear Pi session {session_id}: {exc}") from exc
 
+    def abort_session(self, session_id: str) -> None:
+        if not session_id:
+            return
+        endpoint = f"{self.config.base_url.rstrip('/')}/v1/sessions/{quote(session_id, safe='')}/abort"
+        request = Request(endpoint, data=b"", method="POST")
+        try:
+            with urlopen(request, timeout=min(self.config.timeout, 5.0)):
+                return
+        except Exception as exc:
+            raise RuntimeError(f"failed to abort Pi session {session_id}: {exc}") from exc
+
     @staticmethod
     def close_stream(stream) -> None:
         close = getattr(stream, "close", None)

@@ -568,6 +568,19 @@ def create_app(config: RealtimeAppConfig | None = None):
         async def notify_vad() -> None:
             await send_json({"type": "vad", "speaking": vad_session.speaking})
 
+        async def abort_active_agent_turn(request_id: str | None) -> None:
+            if not request_id or state.active_request_id != request_id:
+                return
+            try:
+                await asyncio.to_thread(runtime.llm.abort_session, session_id)
+            except Exception as exc:
+                logger.warning(
+                    "Could not abort active Pi turn | session_id=%s | request_id=%s | error=%s",
+                    session_id,
+                    request_id,
+                    exc,
+                )
+
         async def run_text_request(
             user_text: str,
             turn_id: str | None = None,
@@ -1107,7 +1120,9 @@ def create_app(config: RealtimeAppConfig | None = None):
                     await notify_vad()
                     if status == "interrupt":
                         if not interrupt_event.is_set():
+                            interrupted_request_id = state.active_request_id
                             interrupt_event.set()
+                            asyncio.create_task(abort_active_agent_turn(interrupted_request_id))
                             await send_json(
                                 {
                                     "type": "interrupt.ack",
@@ -1216,7 +1231,9 @@ def create_app(config: RealtimeAppConfig | None = None):
                     continue
 
                 if message_type == "session.stop":
+                    interrupted_request_id = state.active_request_id
                     interrupt_event.set()
+                    await abort_active_agent_turn(interrupted_request_id)
                     if active_task is not None:
                         with contextlib.suppress(asyncio.CancelledError, Exception):
                             await active_task
@@ -1225,8 +1242,10 @@ def create_app(config: RealtimeAppConfig | None = None):
                     break
 
                 if message_type == "interrupt":
+                    interrupted_request_id = state.active_request_id
                     interrupt_event.set()
                     vad_session.interrupt = True
+                    asyncio.create_task(abort_active_agent_turn(interrupted_request_id))
                     await send_json(
                         {
                             "type": "interrupt.ack",
@@ -1242,8 +1261,10 @@ def create_app(config: RealtimeAppConfig | None = None):
                     # Interrupt any in-flight turn (LLM/TTS), wait for it to wind
                     # down, then wipe the short-term conversation context so the
                     # next turn starts fresh. Long-term memory is left untouched.
+                    interrupted_request_id = state.active_request_id
                     interrupt_event.set()
                     vad_session.interrupt = True
+                    await abort_active_agent_turn(interrupted_request_id)
                     if active_task is not None:
                         with contextlib.suppress(asyncio.CancelledError, Exception):
                             await active_task
