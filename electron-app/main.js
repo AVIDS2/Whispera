@@ -23,6 +23,17 @@ const configuredStartTimeoutMs = Number(process.env.MINIMIND_SERVICE_START_TIMEO
 const DEFAULT_START_TIMEOUT_MS = Number.isFinite(configuredStartTimeoutMs) ? configuredStartTimeoutMs : 180000;
 const WINDOW_ICON_PATH = path.join(__dirname, "build", "icon.ico");
 
+const hasSingleInstanceLock = app.requestSingleInstanceLock();
+if (!hasSingleInstanceLock) {
+  app.quit();
+} else {
+  app.on("second-instance", () => {
+    if (app.isReady()) {
+      showMainWindow();
+    }
+  });
+}
+
 const CONFIG_DIR = path.join(app.getPath("userData"), "config");
 const CONFIG_FILE = path.join(CONFIG_DIR, "app-config.json");
 
