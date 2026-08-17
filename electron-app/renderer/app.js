@@ -69,6 +69,20 @@ const els = {
 const DEFAULT_TEXT_PLACEHOLDER = "Type a message...";
 const OFFLINE_TEXT_PLACEHOLDER = "请先启动服务";
 const TEXT_STARTUP_PLACEHOLDER_FRAMES = ["正在启动", "正在启动.", "正在启动..", "正在启动..."];
+const PERSISTENT_SESSION_STORAGE_KEY = "jarvis.realtime.session-id";
+const REALTIME_CAPTURE_SAMPLE_RATE = 16000;
+
+function getPersistentSessionId() {
+  const stored = window.localStorage.getItem(PERSISTENT_SESSION_STORAGE_KEY);
+  if (stored && /^jarvis-[a-f0-9-]{36}$/i.test(stored)) {
+    void window.desktopApp.setJarvisSessionId?.(stored);
+    return stored;
+  }
+  const sessionId = `jarvis-${window.crypto.randomUUID()}`;
+  window.localStorage.setItem(PERSISTENT_SESSION_STORAGE_KEY, sessionId);
+  void window.desktopApp.setJarvisSessionId?.(sessionId);
+  return sessionId;
+}
 
 const state = {
   ws: null,
@@ -87,6 +101,7 @@ const state = {
   sessionReady: false,
   textInputEnabled: false,
   textInputLoading: false,
+  autoStartPending: false,
   textPlaceholderTimer: null,
   textPlaceholderFrame: 0,
   activeToolPanel: null,
@@ -1022,7 +1037,7 @@ async function saveTtsConfigToStorage() {
 
 function updateTtsStatus() {
   const options = state.ttsOptions;
-  const lora = options.lora_selection || "base voice";
+  const voice = options.lora_selection || "茉莉（默认）";
   const seed = Number(options.seed) >= 0 ? options.seed : "random";
   const typedReferencePath = String(els.promptAudioPath.value || "").trim();
   const typedReferenceText = String(els.promptText.value || "").trim();
@@ -1030,8 +1045,8 @@ function updateTtsStatus() {
     ? "reference on"
     : typedReferencePath && !typedReferenceText
       ? "reference ignored: text required"
-      : "base voice";
-  els.ttsStatus.textContent = `LoRA: ${lora}. ${referenceStatus}. CFG ${options.cfg_value}, ${options.inference_timesteps} steps, seed ${seed}.`;
+      : "默认音色";
+  els.ttsStatus.textContent = `音色：${voice}。${referenceStatus}。CFG ${options.cfg_value}，${options.inference_timesteps} steps，seed ${seed}。`;
 }
 
 async function normalizeTtsReferencePath() {
@@ -1096,15 +1111,16 @@ async function refreshLoraCatalog() {
     }
   }
 
-  els.ttsLoraSelect.innerHTML = '<option value="">Base voice</option>';
+  els.ttsLoraSelect.innerHTML = '<option value="">默认音色</option>';
   for (const model of models) {
     const option = document.createElement("option");
     option.value = model.path;
     option.textContent = model.base_model ? `${model.label} [${model.base_model}]` : model.label;
     els.ttsLoraSelect.appendChild(option);
   }
-  if ([...els.ttsLoraSelect.options].some((option) => option.value === current)) {
-    els.ttsLoraSelect.value = current;
+  const preferred = current || models.find((model) => model.default)?.path || "";
+  if ([...els.ttsLoraSelect.options].some((option) => option.value === preferred)) {
+    els.ttsLoraSelect.value = preferred;
   }
   state.ttsOptions = readTtsOptions();
   updateTtsStatus();
@@ -1459,7 +1475,7 @@ async function ensureMicrophone() {
     }
   });
 
-  const audioContext = new AudioContext({ sampleRate: 16000 });
+  const audioContext = new AudioContext({ sampleRate: REALTIME_CAPTURE_SAMPLE_RATE });
   await audioContext.resume();
   const source = audioContext.createMediaStreamSource(stream);
   const processor = audioContext.createScriptProcessor(4096, 1, 1);
@@ -1469,9 +1485,13 @@ async function ensureMicrophone() {
       return;
     }
     const input = event.inputBuffer.getChannelData(0);
-    const pcm = new Int16Array(input.length);
-    for (let i = 0; i < input.length; i += 1) {
-      const sample = Math.max(-1, Math.min(1, input[i]));
+    // Chromium normally honors the requested 16 kHz context, but some audio
+    // drivers keep the device rate at 44.1/48 kHz. The backend always receives
+    // PCM16 at 16 kHz, so convert explicitly whenever that negotiation differs.
+    const pcmInput = resamplePcm(input, audioContext.sampleRate, REALTIME_CAPTURE_SAMPLE_RATE);
+    const pcm = new Int16Array(pcmInput.length);
+    for (let i = 0; i < pcmInput.length; i += 1) {
+      const sample = Math.max(-1, Math.min(1, pcmInput[i]));
       pcm[i] = sample < 0 ? sample * 32768 : sample * 32767;
     }
     state.ws.send(pcm.buffer);
@@ -1484,6 +1504,24 @@ async function ensureMicrophone() {
   state.micContext = audioContext;
   state.micSource = source;
   state.micProcessor = processor;
+}
+
+function resamplePcm(samples, inputSampleRate, outputSampleRate) {
+  if (!samples.length || inputSampleRate === outputSampleRate) {
+    return samples;
+  }
+
+  const outputLength = Math.max(1, Math.round(samples.length * outputSampleRate / inputSampleRate));
+  const output = new Float32Array(outputLength);
+  const ratio = inputSampleRate / outputSampleRate;
+  for (let index = 0; index < outputLength; index += 1) {
+    const sourceIndex = index * ratio;
+    const left = Math.min(Math.floor(sourceIndex), samples.length - 1);
+    const right = Math.min(left + 1, samples.length - 1);
+    const fraction = sourceIndex - left;
+    output[index] = samples[left] + (samples[right] - samples[left]) * fraction;
+  }
+  return output;
 }
 
 async function releaseMicrophone() {
@@ -1608,6 +1646,20 @@ function handleRealtimeMessage(message) {
       setOrbMode("live", getReadyOrbMessage());
       setTurnPhase(getReadyTurnPhase());
       schedulePendingTextFlush("session.ready", 0);
+      if (state.autoStartPending) {
+        state.autoStartPending = false;
+        void window.desktopApp.hideWindow?.();
+      }
+      break;
+    case "assistant.sleep_state":
+      if (message.sleeping) {
+        setOrbMode("", `Jarvis is sleeping. Say ${message.wake_word_phrase || "the wake phrase"} to wake it.`);
+      }
+      break;
+    case "assistant.awake":
+      stopPlaybackQueue();
+      setTurnPhase("listening");
+      setOrbMode("listening", "Jarvis is awake. Listening for your request.");
       break;
     case "server.ready":
       setBackendState("WebSocket Live", "live");
@@ -1866,6 +1918,7 @@ async function connectRealtime(options = {}) {
     ws.send(JSON.stringify({
       type: "session.start",
       client: "electron-shell",
+      session_id: getPersistentSessionId(),
       tts_options: state.ttsOptions,
       logging_enabled: state.logCaptureEnabled
     }));
@@ -1988,6 +2041,14 @@ async function disconnectRealtime() {
   }
 }
 
+async function startAutomaticVoiceSession() {
+  state.autoStartPending = true;
+  const started = await connectRealtime({ withMicrophone: true });
+  if (!started) {
+    state.autoStartPending = false;
+  }
+}
+
 els.minBtn.addEventListener("click", () => window.desktopWindow.minimize());
 els.maxBtn.addEventListener("click", () => window.desktopWindow.toggleMaximize());
 els.closeBtn.addEventListener("click", () => window.desktopWindow.close());
@@ -2014,7 +2075,7 @@ els.refreshLoraBtn.addEventListener("click", () => {
 });
 els.applyTtsBtn.addEventListener("click", () => applyTtsOptions(true));
 els.ttsModelVersion.addEventListener("change", () => applyTtsOptions(false));
-els.ttsLoraSelect.addEventListener("change", () => applyTtsOptions(false));
+els.ttsLoraSelect.addEventListener("change", () => applyTtsOptions(true));
 els.promptAudioPath.addEventListener("input", () => applyTtsOptions(false));
 els.promptAudioPath.addEventListener("change", () => applyTtsOptions(false));
 els.promptText.addEventListener("change", () => applyTtsOptions(false));
@@ -2035,6 +2096,8 @@ els.textPromptInput.addEventListener("compositionend", () => {
 });
 els.textComposer.addEventListener("submit", handleTextComposerSubmit);
 
-bootstrap().catch((error) => {
-  appendLog("bootstrap.error", String(error));
-});
+bootstrap()
+  .then(() => startAutomaticVoiceSession())
+  .catch((error) => {
+    appendLog("bootstrap.error", String(error));
+  });

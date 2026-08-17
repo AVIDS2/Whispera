@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from typing import Iterable
+from urllib.parse import quote
+from urllib.request import Request, urlopen
 
 from .local_modules import ensure_llm_module_on_path
 
@@ -50,12 +52,28 @@ class LocalLLMClient:
     def list_models(self) -> list[str]:
         return self._client.list_models()
 
-    def start_stream(self, messages: Iterable[dict[str, str]], memory_context: str | None = None):
+    def start_stream(
+        self,
+        messages: Iterable[dict[str, str]],
+        memory_context: str | None = None,
+        session_id: str | None = None,
+    ):
         system_prompt = self._resolve_system_prompt()
         context = str(memory_context or "").strip()
         if context:
             system_prompt = f"{system_prompt}\n\n{context}"
-        return self._client.generate_stream(messages=messages, system_prompt=system_prompt)
+        return self._client.generate_stream(messages=messages, system_prompt=system_prompt, user=session_id)
+
+    def clear_session(self, session_id: str) -> None:
+        if not session_id:
+            return
+        endpoint = f"{self.config.base_url.rstrip('/')}/v1/sessions/{quote(session_id, safe='')}"
+        request = Request(endpoint, method="DELETE")
+        try:
+            with urlopen(request, timeout=self.config.timeout):
+                return
+        except Exception as exc:
+            raise RuntimeError(f"failed to clear Pi session {session_id}: {exc}") from exc
 
     @staticmethod
     def close_stream(stream) -> None:

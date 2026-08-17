@@ -8,8 +8,11 @@ contextBridge.exposeInMainWorld("desktopWindow", {
 });
 
 contextBridge.exposeInMainWorld("desktopApp", {
+  hideWindow: () => ipcRenderer.invoke("app:hide-window"),
   getInfo: () => ipcRenderer.invoke("app:get-info"),
   getBackendConfig: () => ipcRenderer.invoke("backend:get-config"),
+  getJarvisSessionId: () => ipcRenderer.invoke("jarvis:get-session-id"),
+  setJarvisSessionId: (sessionId) => ipcRenderer.invoke("jarvis:set-session-id", sessionId),
   getResourceStatus: () => ipcRenderer.invoke("assets:get-resource-status"),
   getPathInfo: (targetPath) => ipcRenderer.invoke("path:get-info", targetPath),
   startVoiceServices: (ttsOptions) => ipcRenderer.invoke("voice-services:start", ttsOptions),

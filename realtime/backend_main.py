@@ -5,9 +5,15 @@ import asyncio
 import base64
 import contextlib
 import json
+from math import ceil
 import os
+import re
 import uuid
-from dataclasses import dataclass
+from datetime import datetime, timezone
+from dataclasses import dataclass, replace
+from pathlib import Path
+from statistics import median
+from threading import Lock
 from time import perf_counter
 from typing import TYPE_CHECKING, Any
 
@@ -19,14 +25,17 @@ from .asr_service import ASRRuntimeConfig, FunAsrService
 from .llm_client import LLMRuntimeConfig, LocalLLMClient
 from .local_modules import REPO_ROOT
 from .memory_service import MemoryRuntimeConfig, RealtimeMemoryService
+from .mimo_asr_service import DEFAULT_TRANSCRIPTION_INSTRUCTION, MimoAsrRuntimeConfig, MimoAsrService
+from .mimo_tts_service import MimoTtsRuntimeConfig, MimoTtsService
 
 import logging
 logger = logging.getLogger("uvicorn.error.realtime")
-from .session_manager import ConversationState
+from .session_manager import RealtimeSessionState
 from .text_segmenter import StreamingTextSegmenter
 from .turn_capture import TurnCaptureRecorder
 from .tts_types import TTSRequestOptions, TTSRuntimeConfig
 from .vad_session import RealtimeSession, VADConfig, VADTurnTiming
+from .wakeword import WakeWordDetector
 
 if TYPE_CHECKING:
     from .tts_service import VoxCpmTtsService
@@ -64,7 +73,7 @@ def _log_turn_timing(
     event_at: float | None = None,
     speech_finished_at: float | None = None,
     **fields: Any,
-) -> None:
+) -> dict[str, Any]:
     payload: dict[str, Any] = {
         "session_id": session_id,
         "stage": stage,
@@ -81,6 +90,60 @@ def _log_turn_timing(
             continue
         payload[key] = _normalize_log_value(value)
     logger.info("[TURN_TIMING] %s", json.dumps(payload, ensure_ascii=False, sort_keys=True))
+    return payload
+
+
+class TurnTimingRecorder:
+    """Persist first-audio timing summaries without retaining conversation text."""
+
+    _METRICS = (
+        "vad_tail_ms",
+        "asr_ms",
+        "memory_search_ms",
+        "llm_request_to_first_text_ms",
+        "llm_first_text_to_first_segment_ms",
+        "tts_request_to_first_audio_ms",
+        "total_to_first_audio_ms",
+    )
+
+    def __init__(self, path: str | Path):
+        self.path = Path(path)
+        self._lock = Lock()
+        self._recent: list[dict[str, Any]] = []
+
+    def record(self, payload: dict[str, Any]) -> None:
+        if payload.get("stage") != "turn.first_audio_summary":
+            return
+        item = {"recorded_at": datetime.now(timezone.utc).isoformat(), **payload}
+        with self._lock:
+            self._recent.append(item)
+            if len(self._recent) > 200:
+                del self._recent[:-200]
+            try:
+                self.path.parent.mkdir(parents=True, exist_ok=True)
+                with self.path.open("a", encoding="utf-8") as handle:
+                    handle.write(json.dumps(item, ensure_ascii=False, sort_keys=True) + "\n")
+            except OSError as exc:
+                logger.warning("Could not persist turn timing: %s", exc)
+
+    @staticmethod
+    def _p95(values: list[float]) -> float:
+        ranked = sorted(values)
+        return ranked[max(0, ceil(len(ranked) * 0.95) - 1)]
+
+    def diagnostics(self, limit: int = 50) -> dict[str, Any]:
+        with self._lock:
+            samples = list(self._recent[-max(1, min(limit, 200)) :])
+        aggregates: dict[str, dict[str, float | int]] = {}
+        for metric in self._METRICS:
+            values = [float(sample[metric]) for sample in samples if isinstance(sample.get(metric), (int, float))]
+            if values:
+                aggregates[metric] = {
+                    "count": len(values),
+                    "p50_ms": round(median(values), 2),
+                    "p95_ms": round(self._p95(values), 2),
+                }
+        return {"path": str(self.path), "samples": samples, "aggregates": aggregates}
 
 
 @dataclass
@@ -90,14 +153,23 @@ class RealtimeAppConfig:
     llm_base_url: str = "http://127.0.0.1:8080"
     llm_model: str | None = None
     llm_api_key: str | None = None
-    max_history_turns: int = 6
+    asr_mode: str = "local"
     asr_model_path: str = str(REPO_ROOT / "model" / "SenseVoiceSmall")
     asr_device: str = "cuda"
+    mimo_api_base: str = "https://api.xiaomimimo.com/v1"
     vad_path: str = str(REPO_ROOT / "model" / "vad" / "silero_vad.onnx")
-    vad_threshold: float = 0.5
-    vad_min_speech_ms: int = 128
+    vad_threshold: float = 0.6
+    vad_min_speech_ms: int = 384
     vad_min_silence_ms: int = 800
+    timing_log_path: str = str(Path(__file__).resolve().parents[2] / "jarvis" / "runtime" / "diagnostics" / "turn-timings.jsonl")
+    wake_word_enabled: bool = True
+    wake_word_model_dir: str = str(Path(__file__).resolve().parents[2] / "jarvis" / "runtime" / "wakeword")
+    wake_word_model_file: str = "hey_jarvis_v0.1.onnx"
+    wake_word_model_key: str = "hey_jarvis_v0.1"
+    wake_word_phrase: str = "Hey Jarvis"
+    wake_word_threshold: float = 0.65
     tts_enabled: bool = False
+    tts_mode: str = "local"
     tts_model_path: str | None = None
     tts_lora_root: str | None = None
     debug_turns: bool = False
@@ -108,6 +180,24 @@ class RealtimeAppConfig:
 def _build_tts_service(config: RealtimeAppConfig) -> tuple["VoxCpmTtsService | None", str | None]:
     if not config.tts_enabled:
         return None, None
+
+    if config.tts_mode == "cloud":
+        try:
+            return MimoTtsService(
+                MimoTtsRuntimeConfig(
+                    api_key=(os.getenv("XIAOMI_API_KEY") or os.getenv("MIMO_API_KEY") or "").strip(),
+                    base_url=config.mimo_api_base,
+                    voice=os.getenv("MIMO_TTS_VOICE", "茉莉"),
+                    style_instruction=os.getenv(
+                        "MIMO_TTS_STYLE",
+                        "请自然、清晰地朗读下一条助手文本。中文使用普通话；英文单词和常见技术名词使用自然英语发音，"
+                        "不要逐个拼读字母；中英文混合时保持语流自然。不要朗读 emoji、Markdown 标记、链接地址、代码块或控制符。"
+                        "不要朗读这条指令。",
+                    ),
+                )
+            ), None
+        except Exception as exc:
+            return None, f"failed to initialize MiMo cloud TTS: {exc}"
 
     try:
         from .tts_service import VoxCpmTtsService
@@ -132,14 +222,27 @@ class RealtimeRuntime:
                 api_key=config.llm_api_key,
             )
         )
-        self.asr = FunAsrService(
-            ASRRuntimeConfig(
-                model_path=config.asr_model_path,
-                device=config.asr_device,
+        if config.asr_mode == "cloud":
+            self.asr = MimoAsrService(
+                MimoAsrRuntimeConfig(
+                    api_key=(os.getenv("XIAOMI_API_KEY") or os.getenv("MIMO_API_KEY") or "").strip(),
+                    base_url=config.mimo_api_base,
+                    transcription_instruction=os.getenv(
+                        "MIMO_ASR_INSTRUCTION",
+                        DEFAULT_TRANSCRIPTION_INSTRUCTION,
+                    ),
+                )
             )
-        )
+        else:
+            self.asr = FunAsrService(
+                ASRRuntimeConfig(
+                    model_path=config.asr_model_path,
+                    device=config.asr_device,
+                )
+            )
         self.tts_requested = bool(config.tts_enabled)
         self.tts, self.tts_error = _build_tts_service(config)
+        self.timings = TurnTimingRecorder(config.timing_log_path)
         # torch.compile(mode="reduce-overhead") stores its CUDA-graph manager in
         # thread-local storage, so every call that touches the compiled TTS model
         # (warmup, sample_rate, each streaming next()) must run on the SAME thread.
@@ -147,6 +250,21 @@ class RealtimeRuntime:
         # to arbitrary threads and trips `assert _is_key_in_tls(...)` in
         # cudagraph_trees. Pinning all TTS work to one dedicated thread fixes it.
         self.tts_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="tts")
+        self.sleeping = False
+        self.tts_voice_override: str | None = None
+        self.wake_word: WakeWordDetector | None = None
+        self.wake_word_error: str | None = None
+        if config.wake_word_enabled:
+            try:
+                self.wake_word = WakeWordDetector(
+                    config.wake_word_model_dir,
+                    model_file=config.wake_word_model_file,
+                    model_key=config.wake_word_model_key,
+                    threshold=config.wake_word_threshold,
+                )
+            except Exception as exc:
+                self.wake_word_error = str(exc)
+                logger.warning("Wake-word detection is unavailable: %s", exc)
         # NOTE(llm-api-mode): when the chat LLM runs against an external
         # OpenAI-compatible API (config.llm_api_key set), the mem0 inference LLM
         # is still pointed at llm_base_url WITHOUT the api_key. Memory is disabled
@@ -167,6 +285,36 @@ class RealtimeRuntime:
     def tts_enabled(self) -> bool:
         return self.tts is not None
 
+    def enter_sleep(self) -> bool:
+        if self.wake_word is None:
+            return False
+        self.sleeping = True
+        self.wake_word.reset()
+        return True
+
+    def wake(self) -> None:
+        self.sleeping = False
+        if self.wake_word is not None:
+            self.wake_word.reset()
+
+    def set_tts_voice(self, voice: str) -> dict[str, str]:
+        if self.tts is None:
+            raise RuntimeError(self.tts_error or "TTS is disabled")
+        requested = str(voice or "").strip()
+        available = {
+            str(item.get("path") or "").strip(): str(item.get("label") or "").strip()
+            for item in self.tts.list_lora_checkpoints()
+        }
+        if requested not in available:
+            raise ValueError(f"unknown TTS voice: {requested}")
+        self.tts_voice_override = requested
+        return {"voice": requested, "label": available[requested]}
+
+    def tts_options_for_request(self, options: TTSRequestOptions) -> TTSRequestOptions:
+        if not self.tts_voice_override:
+            return options
+        return replace(options, lora_selection=self.tts_voice_override)
+
 
 def _decode_pcm16(audio_bytes: bytes) -> np.ndarray:
     return np.frombuffer(audio_bytes, dtype=np.int16).astype(np.float32) / 32768.0
@@ -175,6 +323,33 @@ def _decode_pcm16(audio_bytes: bytes) -> np.ndarray:
 def _clean_text(value: Any) -> str | None:
     text = str(value or "").strip()
     return text or None
+
+
+def _is_usable_transcript(value: str) -> bool:
+    """Reject obvious ASR artifacts before they become a conversational turn."""
+
+    text = str(value or "").strip()
+    if not text:
+        return False
+
+    # A response made entirely of angle-bracket placeholders has no linguistic
+    # content. This is a format check, never a vocabulary or intent rule.
+    if re.fullmatch(r"\s*(?:<[^>\r\n]{1,64}>\s*)+", text):
+        return False
+
+    # This is deliberately structural rather than intent-based: repeated markup
+    # such as "<chinese>" is an ASR failure, not a request the agent should infer.
+    tokens = re.findall(r"<[^>]{1,64}>|[\u4e00-\u9fffA-Za-z0-9]+", text)
+    if len(tokens) < 8:
+        return True
+    distinct = len(set(tokens))
+    markup = sum(token.startswith("<") and token.endswith(">") for token in tokens)
+    most_common = max(tokens.count(token) for token in set(tokens))
+    if markup / len(tokens) >= 0.5:
+        return False
+    if most_common / len(tokens) >= 0.8 and len(text) >= 48:
+        return False
+    return distinct / len(tokens) >= 0.12
 
 
 def _number_or_none(value: Any, kind: type[int] | type[float]):
@@ -261,14 +436,53 @@ def create_app(config: RealtimeAppConfig | None = None):
             "asr_device": config.asr_device,
             "asr_warmed": runtime.asr.is_warmed,
             "vad_path": config.vad_path,
+            "wake_word_enabled": runtime.wake_word is not None,
+            "wake_word_phrase": config.wake_word_phrase if runtime.wake_word is not None else None,
+            "wake_word_error": runtime.wake_word_error,
+            "sleeping": runtime.sleeping,
             "tts_requested": runtime.tts_requested,
             "tts_enabled": runtime.tts_enabled,
             "tts_warmed": runtime.tts.is_warmed if runtime.tts is not None else False,
             "tts_error": runtime.tts_error,
             "tts_model_path": config.tts_model_path,
             "tts_lora_root": config.tts_lora_root,
+            "tts_voice_override": runtime.tts_voice_override,
+            "vad_threshold": config.vad_threshold,
+            "vad_min_speech_ms": config.vad_min_speech_ms,
+            "vad_min_silence_ms": config.vad_min_silence_ms,
+            "timing_log_path": str(runtime.timings.path),
             "memory": runtime.memory.status_dict(),
             "notes": notes,
+        }
+
+    @app.post("/control/sleep")
+    async def control_sleep():
+        if not runtime.enter_sleep():
+            raise HTTPException(status_code=503, detail=runtime.wake_word_error or "wake-word detection is unavailable")
+        return {"ok": True, "sleeping": True, "wake_word_phrase": config.wake_word_phrase}
+
+    @app.post("/control/wake")
+    async def control_wake():
+        runtime.wake()
+        return {"ok": True, "sleeping": False, "wake_word_phrase": config.wake_word_phrase}
+
+    @app.post("/control/tts/voice")
+    async def control_tts_voice(payload: dict[str, Any]):
+        try:
+            selected = runtime.set_tts_voice(str(payload.get("voice") or ""))
+        except RuntimeError as exc:
+            raise HTTPException(status_code=503, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return {"ok": True, **selected}
+
+    @app.get("/diagnostics/timing")
+    async def timing_diagnostics(limit: int = 50):
+        return {
+            "vad_threshold": config.vad_threshold,
+            "vad_min_speech_ms": config.vad_min_speech_ms,
+            "vad_min_silence_ms": config.vad_min_silence_ms,
+            **runtime.timings.diagnostics(limit),
         }
 
     @app.post("/warmup")
@@ -314,7 +528,7 @@ def create_app(config: RealtimeAppConfig | None = None):
         send_lock = asyncio.Lock()
         queue: asyncio.Queue[Any] = asyncio.Queue()
         session_id = f"session-{uuid.uuid4().hex[:8]}"
-        state = ConversationState(session_id=session_id, max_turns=config.max_history_turns)
+        state = RealtimeSessionState(session_id=session_id)
         vad_session = RealtimeSession(
             config.vad_path,
             VADConfig(
@@ -365,15 +579,17 @@ def create_app(config: RealtimeAppConfig | None = None):
             request_id = f"req-{uuid.uuid4().hex[:8]}"
             segmenter = StreamingTextSegmenter()
             tts_queue: asyncio.Queue[str | None] = asyncio.Queue()
-            request_tts_options = tts_options or session_tts_options
+            spoken_segments: set[str] = set()
+            request_tts_options = runtime.tts_options_for_request(tts_options or session_tts_options)
             timing = dict(turn_timing or {})
             speech_finished_at = timing.get("speech_finished_at")
             vad_session.generating = True
             state.active_request_id = request_id
             interrupt_event.clear()
+            loop = asyncio.get_running_loop()
 
             def log_timing(stage: str, event_at: float | None = None, **fields: Any) -> None:
-                _log_turn_timing(
+                timing_payload = _log_turn_timing(
                     session_id,
                     turn_id,
                     stage,
@@ -382,6 +598,7 @@ def create_app(config: RealtimeAppConfig | None = None):
                     assistant_request_id=request_id,
                     **fields,
                 )
+                runtime.timings.record(timing_payload)
 
             async def run_tts_worker() -> None:
                 if runtime.tts is None:
@@ -392,6 +609,10 @@ def create_app(config: RealtimeAppConfig | None = None):
                     try:
                         if text is None or interrupt_event.is_set():
                             return
+                        if text in spoken_segments:
+                            logger.warning("Skipping duplicate TTS segment | request_id=%s text=%r", request_id, text)
+                            continue
+                        spoken_segments.add(text)
                         tts_request_id = f"tts-{uuid.uuid4().hex[:8]}"
                         tts_request_started_at = perf_counter()
                         if timing.get("tts_request_started_at") is None:
@@ -605,10 +826,10 @@ def create_app(config: RealtimeAppConfig | None = None):
                                 "available": True,
                             }
                         )
-                messages = state.build_messages(user_text)
+                messages = [{"role": "user", "content": user_text}]
                 timing["llm_request_started_at"] = perf_counter()
                 log_timing("llm.request_started", timing["llm_request_started_at"])
-                stream = runtime.llm.start_stream(messages, memory_context=memory_context)
+                stream = runtime.llm.start_stream(messages, memory_context=memory_context, session_id=session_id)
                 reasoning_text = ""
                 while True:
                     done, delta = await asyncio.to_thread(_next_stream_item, stream)
@@ -685,8 +906,6 @@ def create_app(config: RealtimeAppConfig | None = None):
                     await tts_queue.put(final_tts_chunk)
                 await tts_queue.put(None)
                 await tts_task
-                state.add_user_turn(user_text)
-                state.add_assistant_turn(full_text)
                 if interrupt_event.is_set():
                     await send_json(
                         {
@@ -758,7 +977,7 @@ def create_app(config: RealtimeAppConfig | None = None):
                 timing["vad_tail_ms"] = vad_timing.vad_tail_ms
 
             def log_timing(stage: str, event_at: float | None = None, **fields: Any) -> None:
-                _log_turn_timing(
+                timing_payload = _log_turn_timing(
                     session_id,
                     turn_id,
                     stage,
@@ -766,6 +985,7 @@ def create_app(config: RealtimeAppConfig | None = None):
                     speech_finished_at=speech_finished_at,
                     **fields,
                 )
+                runtime.timings.record(timing_payload)
 
             try:
                 vad_session.generating = True
@@ -804,12 +1024,20 @@ def create_app(config: RealtimeAppConfig | None = None):
                 )
                 if interrupt_event.is_set():
                     return
-                if not user_text:
+                if not _is_usable_transcript(user_text):
+                    if user_text:
+                        logger.info("Ignoring low-quality ASR transcript | turn_id=%s chars=%d", turn_id, len(user_text))
+                        await send_json({"type": "asr.ignored", "turn_id": turn_id, "reason": "low_quality"})
                     await send_json({"type": "asr.completed", "turn_id": turn_id, "text": ""})
                     await send_json({"type": "user_text", "turn_id": turn_id, "text": ""})
                     return
                 await send_json({"type": "asr.completed", "turn_id": turn_id, "text": user_text})
                 await send_json({"type": "user_text", "turn_id": turn_id, "text": user_text})
+            except Exception as exc:
+                capture_error = str(exc)
+                vad_session.generating = False
+                await send_json({"type": "asr.error", "turn_id": turn_id, "message": str(exc)})
+            else:
                 handed_off_to_llm = True
                 await run_text_request(
                     user_text,
@@ -817,10 +1045,6 @@ def create_app(config: RealtimeAppConfig | None = None):
                     tts_options=tts_options,
                     turn_timing=timing,
                 )
-            except Exception as exc:
-                capture_error = str(exc)
-                vad_session.generating = False
-                await send_json({"type": "asr.error", "turn_id": turn_id, "message": str(exc)})
             finally:
                 if turn_capture.enabled:
                     await asyncio.to_thread(
@@ -835,7 +1059,16 @@ def create_app(config: RealtimeAppConfig | None = None):
                     vad_session.generating = False
 
         def push_audio(audio_bytes: bytes) -> str:
-            return vad_session.push_chunk(_decode_pcm16(audio_bytes))
+            pcm16 = np.frombuffer(audio_bytes, dtype=np.int16)
+            if runtime.sleeping:
+                if runtime.wake_word is not None:
+                    score = runtime.wake_word.detect(pcm16)
+                    if score is not None:
+                        runtime.wake()
+                        vad_session.reset()
+                        return "wake_word"
+                return "sleeping"
+            return vad_session.push_chunk(pcm16.astype(np.float32) / 32768.0)
 
         await send_json(
             {
@@ -865,6 +1098,12 @@ def create_app(config: RealtimeAppConfig | None = None):
                     if active_task is not None and active_task.done():
                         active_task = None
                     status = push_audio(bytes(message))
+                    if status == "wake_word":
+                        interrupt_event.set()
+                        await send_json({"type": "assistant.awake", "session_id": session_id})
+                        continue
+                    if status == "sleeping":
+                        continue
                     await notify_vad()
                     if status == "interrupt":
                         if not interrupt_event.is_set():
@@ -876,7 +1115,7 @@ def create_app(config: RealtimeAppConfig | None = None):
                                     "request_id": f"interrupt-{uuid.uuid4().hex[:8]}",
                                     "interrupted_request_id": state.active_request_id,
                                     "accepted": bool(active_task and not active_task.done()),
-                                    "reason": "vad_barge_in",
+                                    "reason": "vad_speech_interrupt",
                                 }
                             )
                         continue
@@ -928,6 +1167,14 @@ def create_app(config: RealtimeAppConfig | None = None):
                     session_tts_options = _build_tts_options(message, session_tts_options)
                     turn_capture.set_enabled(_bool_flag(message.get("logging_enabled"), config.debug_turns))
                     await send_json({"type": "session.ready", "session_id": session_id, "state": "ready"})
+                    await send_json(
+                        {
+                            "type": "assistant.sleep_state",
+                            "session_id": session_id,
+                            "sleeping": runtime.sleeping,
+                            "wake_word_phrase": config.wake_word_phrase if runtime.wake_word is not None else None,
+                        }
+                    )
                     await send_json(
                         {
                             "type": "logging.configured",
@@ -1001,7 +1248,8 @@ def create_app(config: RealtimeAppConfig | None = None):
                         with contextlib.suppress(asyncio.CancelledError, Exception):
                             await active_task
                         active_task = None
-                    state.clear()
+                    await asyncio.to_thread(runtime.llm.clear_session, state.session_id)
+                    state.active_request_id = None
                     vad_session.reset()
                     interrupt_event.clear()
                     await send_json(
@@ -1052,16 +1300,57 @@ def parse_args() -> RealtimeAppConfig:
     parser.add_argument("--llm-model", default=None)
     # API key is read from MINIMIND_LLM_API_KEY (env) rather than a CLI flag so
     # the secret does not leak into process listings or service launch logs.
-    parser.add_argument("--max-history-turns", default=6, type=int)
+    parser.add_argument("--asr-mode", choices=("local", "cloud"), default=os.getenv("MINIMIND_ASR_MODE", "local"))
     parser.add_argument("--asr-model-path", default=str(REPO_ROOT / "model" / "SenseVoiceSmall"))
     parser.add_argument("--asr-device", default="cuda")
+    parser.add_argument("--mimo-api-base", default=os.getenv("MIMO_API_BASE", "https://api.xiaomimimo.com/v1"))
     parser.add_argument("--vad-path", default=str(REPO_ROOT / "model" / "vad" / "silero_vad.onnx"))
-    parser.add_argument("--vad-threshold", default=0.5, type=float)
-    parser.add_argument("--vad-min-speech-ms", default=128, type=int)
-    parser.add_argument("--vad-min-silence-ms", default=800, type=int)
+    parser.add_argument(
+        "--vad-threshold",
+        default=float(os.getenv("MINIMIND_VAD_THRESHOLD", "0.6")),
+        type=float,
+    )
+    parser.add_argument(
+        "--vad-min-speech-ms",
+        default=int(os.getenv("MINIMIND_VAD_MIN_SPEECH_MS", "384")),
+        type=int,
+    )
+    parser.add_argument(
+        "--vad-min-silence-ms",
+        default=int(os.getenv("MINIMIND_VAD_MIN_SILENCE_MS", "800")),
+        type=int,
+    )
+    parser.add_argument(
+        "--timing-log-path",
+        default=os.getenv(
+            "MINIMIND_TIMING_LOG_PATH",
+            str(Path(__file__).resolve().parents[2] / "jarvis" / "runtime" / "diagnostics" / "turn-timings.jsonl"),
+        ),
+    )
+    wake_word_group = parser.add_mutually_exclusive_group()
+    wake_word_group.add_argument("--enable-wake-word", action="store_true")
+    wake_word_group.add_argument("--disable-wake-word", action="store_true")
+    parser.add_argument(
+        "--wake-word-model-dir",
+        default=os.getenv("MINIMIND_WAKE_WORD_MODEL_DIR", str(Path(__file__).resolve().parents[2] / "jarvis" / "runtime" / "wakeword")),
+    )
+    parser.add_argument(
+        "--wake-word-model-file",
+        default=os.getenv("MINIMIND_WAKE_WORD_MODEL_FILE", "hey_jarvis_v0.1.onnx"),
+    )
+    parser.add_argument(
+        "--wake-word-model-key",
+        default=os.getenv("MINIMIND_WAKE_WORD_MODEL_KEY", "hey_jarvis_v0.1"),
+    )
+    parser.add_argument(
+        "--wake-word-phrase",
+        default=os.getenv("MINIMIND_WAKE_WORD_PHRASE", "Hey Jarvis"),
+    )
+    parser.add_argument("--wake-word-threshold", default=0.65, type=float)
     tts_group = parser.add_mutually_exclusive_group()
     tts_group.add_argument("--enable-tts", action="store_true")
     tts_group.add_argument("--disable-tts", action="store_true")
+    parser.add_argument("--tts-mode", choices=("local", "cloud"), default=os.getenv("MINIMIND_TTS_MODE", "local"))
     parser.add_argument("--tts-model-path", default=None)
     parser.add_argument("--tts-lora-root", default=None)
     parser.add_argument("--debug-turns", action="store_true")
@@ -1075,20 +1364,34 @@ def parse_args() -> RealtimeAppConfig:
         memory_enabled = True
     if args.disable_memory:
         memory_enabled = False
+    wake_word_enabled = _bool_flag(os.getenv("MINIMIND_WAKE_WORD_ENABLED"), True)
+    if args.enable_wake_word:
+        wake_word_enabled = True
+    if args.disable_wake_word:
+        wake_word_enabled = False
     return RealtimeAppConfig(
         host=args.host,
         port=args.port,
         llm_base_url=args.llm_base_url,
         llm_model=args.llm_model,
         llm_api_key=(os.getenv("MINIMIND_LLM_API_KEY") or "").strip() or None,
-        max_history_turns=args.max_history_turns,
+        asr_mode=args.asr_mode,
         asr_model_path=args.asr_model_path,
         asr_device=args.asr_device,
+        mimo_api_base=args.mimo_api_base,
         vad_path=args.vad_path,
         vad_threshold=args.vad_threshold,
         vad_min_speech_ms=args.vad_min_speech_ms,
         vad_min_silence_ms=args.vad_min_silence_ms,
+        timing_log_path=args.timing_log_path,
+        wake_word_enabled=wake_word_enabled,
+        wake_word_model_dir=args.wake_word_model_dir,
+        wake_word_model_file=args.wake_word_model_file,
+        wake_word_model_key=args.wake_word_model_key,
+        wake_word_phrase=args.wake_word_phrase,
+        wake_word_threshold=args.wake_word_threshold,
         tts_enabled=bool(args.enable_tts and not args.disable_tts),
+        tts_mode=args.tts_mode,
         tts_model_path=args.tts_model_path,
         tts_lora_root=args.tts_lora_root,
         debug_turns=bool(args.debug_turns),

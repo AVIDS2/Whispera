@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, shell, dialog } = require("electron");
+const { app, BrowserWindow, Tray, Menu, ipcMain, shell, dialog } = require("electron");
 const { spawn, spawnSync } = require("child_process");
 const fs = require("fs");
 const path = require("path");
@@ -6,6 +6,9 @@ const path = require("path");
 const BACKEND_HTTP_BASE = process.env.MINIMIND_BACKEND_HTTP_BASE || "http://127.0.0.1:8011";
 const BACKEND_WS_URL = process.env.MINIMIND_BACKEND_WS_URL || "ws://127.0.0.1:8011/ws/realtime";
 const LLAMA_HTTP_BASE = process.env.MINIMIND_LLM_BASE_URL || "http://127.0.0.1:8080";
+const JARVIS_BRIDGE_URL = process.env.MINIMIND_JARVIS_BRIDGE_URL || "";
+const JARVIS_BRIDGE_MODEL = process.env.MINIMIND_JARVIS_BRIDGE_MODEL || "mimo-v2.5";
+const JARVIS_WEB_URL = process.env.JARVIS_WEB_URL || "";
 const MEMORY_ENABLED = !/^(0|false|no)$/i.test(process.env.MINIMIND_MEMORY_ENABLED || "0");
 const MEMORY_EMBEDDER_HTTP_BASE = process.env.MINIMIND_MEMORY_EMBEDDER_BASE_URL || "http://127.0.0.1:8081";
 const DEV_REPO_ROOT = path.resolve(__dirname, "..");
@@ -443,6 +446,8 @@ function scanLoraDirectory() {
 }
 
 let mainWindow = null;
+let tray = null;
+let quitRequested = false;
 let serviceStartPromise = null;
 let serviceStopPromise = null;
 
@@ -931,6 +936,14 @@ function buildMemoryEmbeddingArgs(pythonExecutable) {
 // user-entered base URL / model, and returns the api key so the caller can
 // inject it into the child process env (never a CLI arg — keeps it out of logs).
 function resolveRealtimeLlmOptions() {
+  if (JARVIS_BRIDGE_URL) {
+    return {
+      mode: "api",
+      baseUrl: JARVIS_BRIDGE_URL.replace(/\/+$/, ""),
+      model: JARVIS_BRIDGE_MODEL,
+      apiKey: ""
+    };
+  }
   const llmConfig = loadLlmConfig();
   if (llmConfig.mode === "api") {
     const baseUrl = String(llmConfig.api.baseUrl || "").trim();
@@ -948,8 +961,9 @@ function resolveRealtimeLlmOptions() {
 }
 
 function buildRealtimeArgs(pythonExecutable, llmOptions) {
+  const asrMode = process.env.MINIMIND_ASR_MODE || "local";
   const asrModelPath = getAsrModelPath();
-  if (!pathExists(asrModelPath, "directory")) {
+  if (asrMode !== "cloud" && !pathExists(asrModelPath, "directory")) {
     throw new Error(`ASR model directory not found: ${asrModelPath}`);
   }
   const vadModelPath = process.env.MINIMIND_VAD_MODEL_PATH || DEFAULT_VAD_MODEL_PATH;
@@ -964,6 +978,8 @@ function buildRealtimeArgs(pythonExecutable, llmOptions) {
     backendEndpoint.host,
     "--port",
     String(backendEndpoint.port),
+    "--asr-mode",
+    asrMode,
     "--asr-model-path",
     asrModelPath,
     "--asr-device",
@@ -977,15 +993,17 @@ function buildRealtimeArgs(pythonExecutable, llmOptions) {
     args.push("--llm-model", llmOptions.model);
   }
 
+  const ttsMode = process.env.MINIMIND_TTS_MODE || "local";
   const disableTts = /^(1|true|yes)$/i.test(process.env.MINIMIND_DISABLE_TTS || "");
   const requestedTtsModelPath = process.env.MINIMIND_TTS_MODEL_PATH || getDefaultTtsModelPath();
   const hasBundledTtsStack = fs.existsSync(DEFAULT_TTS_MODULE_SRC) && fs.existsSync(requestedTtsModelPath);
-  const enableTts = /^(1|true|yes)$/i.test(process.env.MINIMIND_ENABLE_TTS || "") || hasBundledTtsStack;
+  const enableTts = ttsMode === "cloud" || /^(1|true|yes)$/i.test(process.env.MINIMIND_ENABLE_TTS || "") || hasBundledTtsStack;
 
   if (disableTts || !enableTts) {
     args.push("--disable-tts");
   } else {
     args.push("--enable-tts");
+    args.push("--tts-mode", ttsMode);
     if (requestedTtsModelPath && pathExists(requestedTtsModelPath, "directory")) {
       args.push("--tts-model-path", requestedTtsModelPath);
     }
@@ -1176,14 +1194,75 @@ function getVoiceServicesStatus() {
   };
 }
 
+function showMainWindow() {
+  if (!mainWindow || mainWindow.isDestroyed()) {
+    createWindow();
+    return;
+  }
+  if (mainWindow.isMinimized()) {
+    mainWindow.restore();
+  }
+  mainWindow.show();
+  mainWindow.focus();
+}
+
+function getJarvisSessionId() {
+  const sessionId = String(loadConfig().jarvis?.sessionId || "");
+  return /^jarvis-[a-f0-9-]{36}$/i.test(sessionId) ? sessionId : null;
+}
+
+function saveJarvisSessionId(sessionId) {
+  const normalized = String(sessionId || "");
+  if (!/^jarvis-[a-f0-9-]{36}$/i.test(normalized)) {
+    return false;
+  }
+  const config = loadConfig();
+  config.jarvis = { ...(config.jarvis || {}), sessionId: normalized };
+  return saveConfig(config);
+}
+
+function getJarvisWebUrl() {
+  if (!JARVIS_WEB_URL) return null;
+  try {
+    const url = new URL(JARVIS_WEB_URL);
+    const isLoopback = url.protocol === "http:" && (url.hostname === "127.0.0.1" || url.hostname === "localhost");
+    return isLoopback ? url.toString() : null;
+  } catch (_) {
+    return null;
+  }
+}
+
+function createTray() {
+  if (tray || !pathExists(WINDOW_ICON_PATH, "file")) {
+    return;
+  }
+  tray = new Tray(WINDOW_ICON_PATH);
+  tray.setToolTip("Jarvis");
+  tray.setContextMenu(
+    Menu.buildFromTemplate([
+      { label: "显示贾维斯", click: showMainWindow },
+      { type: "separator" },
+      {
+        label: "退出",
+        click: () => {
+          quitRequested = true;
+          app.quit();
+        }
+      }
+    ])
+  );
+  tray.on("click", showMainWindow);
+}
+
 function createWindow() {
+  const jarvisWebUrl = getJarvisWebUrl();
   mainWindow = new BrowserWindow({
     width: 1440,
     height: 920,
     minWidth: 1180,
     minHeight: 760,
-    frame: false,
-    titleBarStyle: "hidden",
+    frame: !jarvisWebUrl,
+    titleBarStyle: jarvisWebUrl ? "default" : "hidden",
     backgroundColor: "#121417",
     icon: pathExists(WINDOW_ICON_PATH, "file") ? WINDOW_ICON_PATH : undefined,
     show: false,
@@ -1199,12 +1278,33 @@ function createWindow() {
     mainWindow.show();
   });
 
+  // Some Windows GPU/frameless combinations never emit ready-to-show even
+  // though the renderer finished loading. Keep the native voice host visible
+  // once its document is ready instead of leaving only a tray process behind.
+  mainWindow.webContents.once("did-finish-load", () => {
+    if (mainWindow && !mainWindow.isDestroyed() && !mainWindow.isVisible()) {
+      mainWindow.show();
+    }
+  });
+
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
     shell.openExternal(url);
     return { action: "deny" };
   });
 
-  mainWindow.loadFile(path.join(__dirname, "renderer", "index.html"));
+  mainWindow.on("close", (event) => {
+    if (quitRequested) {
+      return;
+    }
+    event.preventDefault();
+    mainWindow.hide();
+  });
+
+  if (jarvisWebUrl) {
+    mainWindow.loadURL(jarvisWebUrl);
+  } else {
+    mainWindow.loadFile(path.join(__dirname, "renderer", "index.html"));
+  }
 }
 
 app.whenReady().then(() => {
@@ -1234,6 +1334,12 @@ app.whenReady().then(() => {
 
   ipcMain.handle("window:is-maximized", () => {
     return mainWindow ? mainWindow.isMaximized() : false;
+  });
+
+  ipcMain.handle("app:hide-window", () => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.hide();
+    }
   });
 
   ipcMain.handle("app:get-info", () => {
@@ -1389,16 +1495,22 @@ app.whenReady().then(() => {
   });
 
   createWindow();
+  createTray();
 
   app.on("activate", () => {
-    if (BrowserWindow.getAllWindows().length === 0) {
+    if (!mainWindow || mainWindow.isDestroyed()) {
       createWindow();
+      return;
     }
+
+    showMainWindow();
   });
+  ipcMain.handle("jarvis:get-session-id", () => getJarvisSessionId());
+  ipcMain.handle("jarvis:set-session-id", (_event, sessionId) => saveJarvisSessionId(sessionId));
 });
 
 app.on("window-all-closed", () => {
-  if (process.platform !== "darwin") {
+  if (quitRequested && process.platform !== "darwin") {
     app.quit();
   }
 });
@@ -1409,6 +1521,7 @@ app.on("before-quit", (event) => {
   if (quitAfterCleanup) {
     return;
   }
+  quitRequested = true;
   event.preventDefault();
   quitAfterCleanup = true;
   stopVoiceServices()

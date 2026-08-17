@@ -351,6 +351,7 @@ class LlamaServerLLM:
         reasoning_budget: Optional[int] = None,
         reasoning_format: Optional[str] = None,
         enable_thinking: Optional[bool] = None,
+        user: Optional[str] = None,
     ) -> Generator[LLMDelta, None, None]:
         resolved_model = self.resolve_model(model)
         payload = {
@@ -361,6 +362,8 @@ class LlamaServerLLM:
             "top_p": _coalesce_float(top_p, self.config.top_p),
             "max_tokens": _coalesce_int(max_tokens, self.config.max_tokens),
         }
+        if user:
+            payload["user"] = str(user)
         resolved_reasoning_budget = _coalesce_optional_int(reasoning_budget, self.config.reasoning_budget)
         resolved_reasoning_format = _coalesce_optional_str(reasoning_format, self.config.reasoning_format)
         if resolved_reasoning_budget is not None:
