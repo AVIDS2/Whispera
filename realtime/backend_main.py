@@ -22,6 +22,7 @@ from concurrent.futures import ThreadPoolExecutor
 from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
 
 from .asr_service import ASRRuntimeConfig, FunAsrService
+from .echo_canceller import EchoCancellationConfig, create_echo_canceller
 from .llm_client import LLMRuntimeConfig, LocalLLMClient
 from .local_modules import REPO_ROOT
 from .memory_service import MemoryRuntimeConfig, RealtimeMemoryService
@@ -161,6 +162,8 @@ class RealtimeAppConfig:
     vad_threshold: float = 0.5
     vad_min_speech_ms: int = 128
     vad_min_silence_ms: int = 800
+    echo_cancellation_enabled: bool = False
+    echo_cancellation_stream_delay_ms: int = 50
     timing_log_path: str = str(Path(__file__).resolve().parents[2] / "jarvis" / "runtime" / "diagnostics" / "turn-timings.jsonl")
     wake_word_enabled: bool = True
     wake_word_model_dir: str = str(Path(__file__).resolve().parents[2] / "jarvis" / "runtime" / "wakeword")
@@ -243,6 +246,12 @@ class RealtimeRuntime:
         self.tts_requested = bool(config.tts_enabled)
         self.tts, self.tts_error = _build_tts_service(config)
         self.timings = TurnTimingRecorder(config.timing_log_path)
+        self.echo_cancellation_status: dict[str, Any] = {
+            "enabled": config.echo_cancellation_enabled,
+            "active": False,
+            "stream_delay_ms": config.echo_cancellation_stream_delay_ms,
+            "error": None,
+        }
         # torch.compile(mode="reduce-overhead") stores its CUDA-graph manager in
         # thread-local storage, so every call that touches the compiled TTS model
         # (warmup, sample_rate, each streaming next()) must run on the SAME thread.
@@ -450,6 +459,7 @@ def create_app(config: RealtimeAppConfig | None = None):
             "vad_threshold": config.vad_threshold,
             "vad_min_speech_ms": config.vad_min_speech_ms,
             "vad_min_silence_ms": config.vad_min_silence_ms,
+            "echo_cancellation": runtime.echo_cancellation_status,
             "timing_log_path": str(runtime.timings.path),
             "memory": runtime.memory.status_dict(),
             "notes": notes,
@@ -484,6 +494,10 @@ def create_app(config: RealtimeAppConfig | None = None):
             "vad_min_silence_ms": config.vad_min_silence_ms,
             **runtime.timings.diagnostics(limit),
         }
+
+    @app.get("/diagnostics/echo-cancellation")
+    async def echo_cancellation_diagnostics():
+        return runtime.echo_cancellation_status
 
     @app.post("/warmup")
     async def warmup(payload: dict[str, Any] | None = None):
@@ -536,6 +550,23 @@ def create_app(config: RealtimeAppConfig | None = None):
                 min_speech_ms=config.vad_min_speech_ms,
                 min_silence_ms=config.vad_min_silence_ms,
             ),
+        )
+        echo_canceller, echo_cancellation_error = create_echo_canceller(
+            EchoCancellationConfig(
+                enabled=config.echo_cancellation_enabled,
+                sample_rate=vad_session.config.sample_rate,
+                stream_delay_ms=config.echo_cancellation_stream_delay_ms,
+            )
+        )
+        runtime.echo_cancellation_status = (
+            echo_canceller.diagnostics()
+            if echo_canceller is not None
+            else {
+                "enabled": config.echo_cancellation_enabled,
+                "active": False,
+                "stream_delay_ms": config.echo_cancellation_stream_delay_ms,
+                "error": echo_cancellation_error,
+            }
         )
         active_task: asyncio.Task | None = None
         interrupt_event = asyncio.Event()
@@ -1072,6 +1103,11 @@ def create_app(config: RealtimeAppConfig | None = None):
                     vad_session.generating = False
 
         def push_audio(audio_bytes: bytes) -> str:
+            if echo_canceller is not None:
+                audio_bytes = echo_canceller.process(audio_bytes)
+                runtime.echo_cancellation_status = echo_canceller.diagnostics()
+                if not audio_bytes:
+                    return "listening"
             pcm16 = np.frombuffer(audio_bytes, dtype=np.int16)
             if runtime.sleeping:
                 if runtime.wake_word is not None:
@@ -1088,6 +1124,7 @@ def create_app(config: RealtimeAppConfig | None = None):
                 "type": "server.ready",
                 "protocol_version": "0.1.0",
                 "session_id": session_id,
+                "echo_cancellation": runtime.echo_cancellation_status,
                 "supported_client_messages": [
                     "session.start",
                     "text.input",
@@ -1309,6 +1346,9 @@ def create_app(config: RealtimeAppConfig | None = None):
             receiver_task.cancel()
             with contextlib.suppress(asyncio.CancelledError, Exception):
                 await receiver_task
+            if echo_canceller is not None:
+                echo_canceller.close()
+                runtime.echo_cancellation_status = echo_canceller.diagnostics()
 
     return app
 
@@ -1339,6 +1379,14 @@ def parse_args() -> RealtimeAppConfig:
     parser.add_argument(
         "--vad-min-silence-ms",
         default=int(os.getenv("MINIMIND_VAD_MIN_SILENCE_MS", "800")),
+        type=int,
+    )
+    echo_cancellation_group = parser.add_mutually_exclusive_group()
+    echo_cancellation_group.add_argument("--enable-echo-cancellation", action="store_true")
+    echo_cancellation_group.add_argument("--disable-echo-cancellation", action="store_true")
+    parser.add_argument(
+        "--echo-cancellation-stream-delay-ms",
+        default=int(os.getenv("MINIMIND_ECHO_CANCELLATION_STREAM_DELAY_MS", "50")),
         type=int,
     )
     parser.add_argument(
@@ -1390,6 +1438,11 @@ def parse_args() -> RealtimeAppConfig:
         wake_word_enabled = True
     if args.disable_wake_word:
         wake_word_enabled = False
+    echo_cancellation_enabled = _bool_flag(os.getenv("MINIMIND_ECHO_CANCELLATION_ENABLED"), False)
+    if args.enable_echo_cancellation:
+        echo_cancellation_enabled = True
+    if args.disable_echo_cancellation:
+        echo_cancellation_enabled = False
     return RealtimeAppConfig(
         host=args.host,
         port=args.port,
@@ -1404,6 +1457,8 @@ def parse_args() -> RealtimeAppConfig:
         vad_threshold=args.vad_threshold,
         vad_min_speech_ms=args.vad_min_speech_ms,
         vad_min_silence_ms=args.vad_min_silence_ms,
+        echo_cancellation_enabled=echo_cancellation_enabled,
+        echo_cancellation_stream_delay_ms=args.echo_cancellation_stream_delay_ms,
         timing_log_path=args.timing_log_path,
         wake_word_enabled=wake_word_enabled,
         wake_word_model_dir=args.wake_word_model_dir,

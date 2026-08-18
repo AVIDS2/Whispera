@@ -1,0 +1,4 @@
+# Optional Windows full-duplex echo cancellation path.
+# Install into the same Python environment used by Electron's realtime backend.
+PyAudioWPatch==0.2.12.8; platform_system == "Windows"
+aec-audio-processing==1.0.1; platform_system == "Windows" and python_version == "3.11"
