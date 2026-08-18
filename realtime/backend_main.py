@@ -158,8 +158,8 @@ class RealtimeAppConfig:
     asr_device: str = "cuda"
     mimo_api_base: str = "https://api.xiaomimimo.com/v1"
     vad_path: str = str(REPO_ROOT / "model" / "vad" / "silero_vad.onnx")
-    vad_threshold: float = 0.6
-    vad_min_speech_ms: int = 384
+    vad_threshold: float = 0.5
+    vad_min_speech_ms: int = 128
     vad_min_silence_ms: int = 800
     timing_log_path: str = str(Path(__file__).resolve().parents[2] / "jarvis" / "runtime" / "diagnostics" / "turn-timings.jsonl")
     wake_word_enabled: bool = True
@@ -1328,12 +1328,12 @@ def parse_args() -> RealtimeAppConfig:
     parser.add_argument("--vad-path", default=str(REPO_ROOT / "model" / "vad" / "silero_vad.onnx"))
     parser.add_argument(
         "--vad-threshold",
-        default=float(os.getenv("MINIMIND_VAD_THRESHOLD", "0.6")),
+        default=float(os.getenv("MINIMIND_VAD_THRESHOLD", "0.5")),
         type=float,
     )
     parser.add_argument(
         "--vad-min-speech-ms",
-        default=int(os.getenv("MINIMIND_VAD_MIN_SPEECH_MS", "384")),
+        default=int(os.getenv("MINIMIND_VAD_MIN_SPEECH_MS", "128")),
         type=int,
     )
     parser.add_argument(
