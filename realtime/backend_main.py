@@ -929,6 +929,18 @@ def create_app(config: RealtimeAppConfig | None = None):
                     await tts_queue.put(None)
                     await tts_task
                     return
+                if not full_text.strip() and not interrupt_event.is_set():
+                    await send_json(
+                        {
+                            "type": "assistant.error",
+                            "request_id": request_id,
+                            "turn_id": turn_id,
+                            "message": "The agent turn ended without a speakable response.",
+                        }
+                    )
+                    await tts_queue.put(None)
+                    await tts_task
+                    return
                 final_tts_chunk = segmenter.flush()
                 if final_tts_chunk:
                     if timing.get("tts_first_segment_ready_at") is None:
