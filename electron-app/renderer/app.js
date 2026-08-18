@@ -118,7 +118,7 @@ const state = {
     wsUrl: ""
   },
   llm: {
-    mode: "local",
+    mode: "api",
     modelPath: null,
     modelName: null,
     modelSize: null,
@@ -564,7 +564,7 @@ function getCurrentConversationMessage(role) {
 
 function setConversationStage(role, text, tone) {
   const stageEl = role === "user" ? els.userStage : els.assistantStage;
-  const label = role === "user" ? "User" : "AI";
+  const label = role === "user" ? "聆听" : "回应";
   stageEl.textContent = `${label} ${text}`;
   stageEl.className = "stage-pill header-stage";
   if (tone) {
@@ -1136,6 +1136,9 @@ function setBackendState(text, tone) {
 }
 
 function setOrbMode(mode, caption) {
+  window.dispatchEvent(new CustomEvent("whispera:orb-state", {
+    detail: { mode: mode || "idle" }
+  }));
   if (!els.orb || !els.orbCaption) {
     return;
   }

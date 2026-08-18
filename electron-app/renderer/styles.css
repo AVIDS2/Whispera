@@ -113,6 +113,13 @@ button {
   font-weight: 600;
 }
 
+.brand-subtitle {
+  color: var(--faint);
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.02em;
+}
+
 .brand-mark {
   width: 10px;
   height: 10px;

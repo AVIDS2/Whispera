@@ -111,6 +111,8 @@ void main() {
 `;
 
 const fragmentShader = `
+uniform vec3 u_tint;
+
 varying float vDisplacementMix;
 varying vec3 vViewNormal;
 varying vec3 vViewPosition;
@@ -120,8 +122,8 @@ void main() {
   vec3 viewDirection = normalize(-vViewPosition);
 
   float fresnel = pow(1.0 - max(dot(viewNormal, viewDirection), 0.0), 2.8);
-  vec3 lowColor = vec3(0.03, 0.08, 0.28);
-  vec3 highColor = vec3(0.82, 0.42, 1.0);
+  vec3 lowColor = vec3(0.008, 0.012, 0.018);
+  vec3 highColor = u_tint;
   vec3 baseColor = mix(lowColor, highColor, vDisplacementMix);
 
   vec3 coreColor = baseColor * 0.5;
@@ -134,6 +136,24 @@ void main() {
 
 let analyserData = null;
 const prefersReducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
+const ORB_TINTS = {
+  idle: new THREE.Color("#9cc8ad"),
+  live: new THREE.Color("#9cc8ad"),
+  listening: new THREE.Color("#7fc8d8"),
+  speaking: new THREE.Color("#e3a56f"),
+  sleeping: new THREE.Color("#8d929f"),
+  error: new THREE.Color("#d88378")
+};
+
+let orbMode = "idle";
+
+function setOrbMode(mode) {
+  orbMode = ORB_TINTS[mode] ? mode : "idle";
+}
+
+window.addEventListener("whispera:orb-state", (event) => {
+  setOrbMode(event.detail?.mode);
+});
 
 function readAudioIntensity() {
   const analyser = window.__ttsAudioAnalyser;
@@ -179,13 +199,40 @@ if (mount) {
   const material = new THREE.ShaderMaterial({
     uniforms: {
       u_time: { value: 0 },
-      u_audio_intensity: { value: 0 }
+      u_audio_intensity: { value: 0 },
+      u_tint: { value: ORB_TINTS.idle.clone() }
     },
     vertexShader,
     fragmentShader
   });
   const globe = new THREE.Mesh(geometry, material);
   scene.add(globe);
+
+  const ringGeometry = new THREE.TorusGeometry(1.34, 0.026, 10, 160);
+  const ringMaterial = new THREE.MeshBasicMaterial({
+    color: ORB_TINTS.idle,
+    transparent: true,
+    opacity: 0.48,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false
+  });
+  const ring = new THREE.Mesh(ringGeometry, ringMaterial);
+  ring.rotation.set(1.12, 0.18, -0.12);
+  scene.add(ring);
+
+  const haloMaterial = new THREE.MeshBasicMaterial({
+    color: ORB_TINTS.idle,
+    transparent: true,
+    opacity: 0.14,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false
+  });
+  const halo = new THREE.Mesh(
+    new THREE.TorusGeometry(1.39, 0.008, 8, 160),
+    haloMaterial
+  );
+  halo.rotation.copy(ring.rotation);
+  scene.add(halo);
 
   let animationFrameId = 0;
   let lastFrameTime = 0;
@@ -203,10 +250,23 @@ if (mount) {
       ? Math.min((now - lastFrameTime) / 1000, 0.08)
       : targetFrameMs / 1000;
     lastFrameTime = now;
+    const audioIntensity = readAudioIntensity();
+    const tint = ORB_TINTS[orbMode] || ORB_TINTS.idle;
     material.uniforms.u_time.value = clock.getElapsedTime();
-    material.uniforms.u_audio_intensity.value = readAudioIntensity();
+    material.uniforms.u_audio_intensity.value = audioIntensity;
+    material.uniforms.u_tint.value.lerp(tint, 0.08);
+    ringMaterial.color.lerp(tint, 0.08);
+    haloMaterial.color.lerp(tint, 0.08);
+    const pulse = 1 + audioIntensity * 0.075;
+    globe.scale.setScalar(pulse);
+    ring.scale.setScalar(1 + audioIntensity * 0.12);
+    halo.scale.setScalar(1 + audioIntensity * 0.18);
+    ringMaterial.opacity = 0.3 + audioIntensity * 0.62;
+    haloMaterial.opacity = 0.1 + audioIntensity * 0.24;
     globe.rotation.x += deltaSeconds * 0.072;
     globe.rotation.y += deltaSeconds * 0.144;
+    ring.rotation.z += deltaSeconds * (0.16 + audioIntensity * 0.35);
+    halo.rotation.z -= deltaSeconds * (0.11 + audioIntensity * 0.22);
     renderer.render(scene, camera);
   };
 
@@ -232,6 +292,10 @@ if (mount) {
     document.removeEventListener("visibilitychange", handleVisibilityChange);
     geometry.dispose();
     material.dispose();
+    ringGeometry.dispose();
+    ringMaterial.dispose();
+    halo.geometry.dispose();
+    haloMaterial.dispose();
     renderer.dispose();
   };
 
