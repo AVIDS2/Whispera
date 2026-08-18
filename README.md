@@ -216,6 +216,38 @@ $env:MINIMIND_DEBUG_TURNS="1"
 
 其中 `MINIMIND_ASR_DEVICE` 不设置时默认是 `cuda`。
 
+## 可选 Windows 回声消除
+
+原生 Electron 播放器（包括网易云的外部播放器）不一定属于浏览器的回声
+参考信号。Windows 上可以显式启用实验性的 WASAPI 系统回环 + WebRTC AEC：
+它把当前默认扬声器的 PCM 作为远端参考，在 VAD/ASR 之前清理麦克风输入，
+不做任何词汇过滤或转录替换。处理失败会自动透传原始麦克风 PCM。
+
+依赖只支持 Windows/Python 3.11，安装到 Electron 实际使用的同一环境：
+
+```powershell
+python -m pip install -r requirements-echo-cancellation.txt
+```
+
+启动时通过环境变量或 CLI 开关启用，默认仍关闭以便和原生基线做 A/B：
+
+```powershell
+$env:MINIMIND_ECHO_CANCELLATION_ENABLED="1"
+python -m realtime.app --enable-echo-cancellation
+```
+
+`MINIMIND_ECHO_CANCELLATION_STREAM_DELAY_MS`（默认 `50`）是扬声器到麦克风
+的估计延迟；可通过 `/diagnostics/echo-cancellation` 查看环回设备、参考帧、
+处理耗时和是否发生 fail-open。离线基准：
+
+```powershell
+python scripts/benchmark_echo_cancellation.py --seconds 10
+python scripts/benchmark_echo_cancellation.py --seconds 2 --live-capture
+```
+
+该路径只对音频做预处理，保留 Whispera 的原始 VAD 阈值、打断状态机、ASR、
+TTS 和 Pi 会话边界。
+
 ## 可选记忆模块
 
 仓库已经将 `mem0/` 作为源码目录纳入主仓库管理，用于本地长期记忆能力。相关本地改动说明见 [mem0/LOCAL_CHANGES.md](./mem0/LOCAL_CHANGES.md)。
