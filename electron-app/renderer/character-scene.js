@@ -69,7 +69,36 @@
     sleeping: "sleeping",
     loading: "loading",
     stopping: "powering-down",
-    error: "alerting"
+    error: "alerting",
+    excited: "excited",
+    surprised: "surprised",
+    suspicious: "suspicious",
+    angry: "angry",
+    drowsy: "drowsy",
+    happy: "happy",
+    curious: "curious",
+    confused: "confused",
+    bored: "bored",
+    proud: "proud",
+    shy: "shy",
+    sad: "sad",
+    laughing: "laughing",
+    scared: "scared",
+    playful: "playful",
+    celebrate: "celebrate",
+    orbit: "orbit",
+    radar: "radar",
+    progress: "progress",
+    spawning: "spawning",
+    humming: "humming",
+    dictating: "dictating",
+    writing: "writing",
+    uploading: "uploading",
+    notifying: "notifying",
+    alerting: "alerting",
+    dragging: "dragging",
+    bouncing: "bouncing",
+    "powering-down": "powering-down"
   });
 
   mount.dataset.visualRenderer = "character";
@@ -135,10 +164,44 @@
 
   function handleVisualState(event) {
     applyState(event.detail?.mode);
+    if (event.detail?.effect === "spin") character.spinOnce();
+    if (event.detail?.effect === "bounce") character.bounceOnce();
+    if (event.detail?.effect === "burst") character.burstOnce();
   }
 
   function handleVisibilityChange() {
     character.setPaused(document.hidden);
+  }
+
+  let pointerRestoreState = null;
+  let pointerMoved = false;
+
+  function handlePointerDown(event) {
+    if (event.button !== 0) return;
+    pointerRestoreState = currentRawState;
+    pointerMoved = false;
+    stage.setPointerCapture?.(event.pointerId);
+    applyState("dragging");
+  }
+
+  function handlePointerMove(event) {
+    if (!stage.hasPointerCapture?.(event.pointerId)) return;
+    pointerMoved = true;
+  }
+
+  function handlePointerUp(event) {
+    if (!stage.hasPointerCapture?.(event.pointerId)) return;
+    stage.releasePointerCapture?.(event.pointerId);
+    const restoreState = pointerRestoreState || "idle";
+    pointerRestoreState = null;
+    if (!pointerMoved) {
+      character.bounceOnce();
+      character.setState("bouncing", { resetEyes: false });
+      stage.dataset.state = "bouncing";
+      settleTimer = window.setTimeout(() => applyState(restoreState), 650);
+      return;
+    }
+    applyState(restoreState);
   }
 
   function cleanup() {
@@ -146,12 +209,20 @@
     window.removeEventListener("whispera:orb-state", handleVisualState);
     window.removeEventListener("beforeunload", cleanup);
     document.removeEventListener("visibilitychange", handleVisibilityChange);
+    stage.removeEventListener("pointerdown", handlePointerDown);
+    stage.removeEventListener("pointermove", handlePointerMove);
+    stage.removeEventListener("pointerup", handlePointerUp);
+    stage.removeEventListener("pointercancel", handlePointerUp);
     character.destroy();
   }
 
   window.addEventListener("whispera:orb-state", handleVisualState);
   window.addEventListener("beforeunload", cleanup);
   document.addEventListener("visibilitychange", handleVisibilityChange);
+  stage.addEventListener("pointerdown", handlePointerDown);
+  stage.addEventListener("pointermove", handlePointerMove);
+  stage.addEventListener("pointerup", handlePointerUp);
+  stage.addEventListener("pointercancel", handlePointerUp);
 
   settleTimer = window.setTimeout(() => {
     if (currentRawState === "spawning") {

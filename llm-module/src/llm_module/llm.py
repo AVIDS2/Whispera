@@ -404,6 +404,15 @@ class LlamaServerLLM:
                         raise RuntimeError(_extract_error_message(event["error"]))
 
                     event_model = str(event.get("model") or resolved_model)
+                    if event.get("type") == "visual_state":
+                        yield LLMDelta(
+                            index=index,
+                            text="",
+                            model=event_model,
+                            raw_event=event,
+                        )
+                        index += 1
+                        continue
                     choices = event.get("choices") or []
                     for choice in choices:
                         if not isinstance(choice, dict):

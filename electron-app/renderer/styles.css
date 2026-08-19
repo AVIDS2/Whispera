@@ -45,7 +45,7 @@ body {
 .scene-backdrop {
   position: fixed;
   inset: 0;
-  z-index: 0;
+  z-index: 2;
   overflow: hidden;
   pointer-events: none;
 }
@@ -80,6 +80,13 @@ body {
   height: clamp(240px, 34vw, 520px);
   overflow: visible;
   filter: drop-shadow(0 28px 40px rgba(54, 47, 39, 0.16));
+  pointer-events: auto;
+  cursor: grab;
+  touch-action: none;
+}
+
+.character-stage__figure:active {
+  cursor: grabbing;
 }
 
 @media (max-width: 1200px) {

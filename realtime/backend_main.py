@@ -42,6 +42,38 @@ if TYPE_CHECKING:
     from .tts_service import VoxCpmTtsService
 
 
+VISUAL_STATES = frozenset(
+    {
+        "sleeping", "waking", "idle", "listening", "thinking", "searching", "working",
+        "excited", "surprised", "suspicious", "angry", "drowsy", "happy", "curious",
+        "confused", "bored", "proud", "shy", "sad", "laughing", "scared", "playful",
+        "celebrate", "orbit", "radar", "progress", "spawning", "humming", "loading",
+        "dictating", "writing", "sending", "receiving", "uploading", "notifying",
+        "alerting", "dragging", "bouncing", "powering-down",
+    }
+)
+
+
+def _visual_state_payload(raw_event: Any) -> dict[str, Any] | None:
+    if not isinstance(raw_event, dict) or raw_event.get("type") != "visual_state":
+        return None
+    state = str(raw_event.get("state") or "").strip().lower()
+    if state not in VISUAL_STATES:
+        return None
+    effect = str(raw_event.get("effect") or "").strip().lower()
+    payload = {
+        "type": "visual.state",
+        "state": state,
+        "source": str(raw_event.get("source") or "agent")[:64],
+        "phase": str(raw_event.get("phase") or "active")[:32],
+        "duration_ms": max(0, min(10_000, int(raw_event.get("duration_ms") or 0))),
+        "priority": max(0, min(100, int(raw_event.get("priority") or 50))),
+    }
+    if effect in {"spin", "bounce", "burst"}:
+        payload["effect"] = effect
+    return payload
+
+
 def _next_stream_item(stream):
     try:
         return False, next(stream)
@@ -883,6 +915,10 @@ def create_app(config: RealtimeAppConfig | None = None):
                         break
                     if interrupt_event.is_set():
                         break
+                    visual_payload = _visual_state_payload(getattr(delta, "raw_event", None))
+                    if visual_payload is not None:
+                        await send_json(visual_payload)
+                        continue
                     text_delta = str(getattr(delta, "text", "") or "")
                     reasoning_delta = str(getattr(delta, "reasoning_text", "") or "")
                     if reasoning_delta:

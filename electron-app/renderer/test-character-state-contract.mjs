@@ -1,0 +1,43 @@
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import test from "node:test";
+import vm from "node:vm";
+
+const rendererRoot = new URL("./", import.meta.url);
+
+async function read(relativePath) {
+  return readFile(new URL(relativePath, rendererRoot), "utf8");
+}
+
+test("vendored character catalog and production adapter expose the same 39 states", async () => {
+  const tableSource = await read("vendor/grok-character/src/tables.js");
+  const sandbox = { window: {} };
+  vm.runInNewContext(tableSource, sandbox);
+  const nativeStates = sandbox.window.GROK_TABLES.GROUPS.flatMap((group) => group.states);
+
+  assert.equal(nativeStates.length, 39);
+  assert.equal(new Set(nativeStates).size, 39);
+
+  const adapterSource = await read("character-scene.js");
+  for (const state of nativeStates) {
+    const property = state.includes("-")
+      ? `[\"']${state.replace("-", "\\-")}[\"']`
+      : `\\b${state}`;
+    assert.match(adapterSource, new RegExp(`${property}\\s*:`), `missing adapter state: ${state}`);
+  }
+});
+
+test("production adapter exposes every native one-shot action", async () => {
+  const adapterSource = await read("character-scene.js");
+  assert.match(adapterSource, /spinOnce\(\)/);
+  assert.match(adapterSource, /bounceOnce\(\)/);
+  assert.match(adapterSource, /burstOnce\(\)/);
+});
+
+test("voice renderer accepts additive visual-state events without replacing voice events", async () => {
+  const appSource = await read("app.js");
+  assert.match(appSource, /case "visual\.state":\s*projectVisualState\(message\)/);
+  assert.match(appSource, /case "vad":/);
+  assert.match(appSource, /case "asr\.started":/);
+  assert.match(appSource, /case "assistant\.audio\.chunk":/);
+});

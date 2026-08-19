@@ -71,6 +71,9 @@ const OFFLINE_TEXT_PLACEHOLDER = "请先启动服务";
 const TEXT_STARTUP_PLACEHOLDER_FRAMES = ["正在启动", "正在启动.", "正在启动..", "正在启动..."];
 const PERSISTENT_SESSION_STORAGE_KEY = "jarvis.realtime.session-id";
 const REALTIME_CAPTURE_SAMPLE_RATE = 16000;
+const VISUAL_OVERRIDE_PREEMPT_MODES = new Set([
+  "listening", "receiving", "dictating", "speaking", "waking", "sleeping", "stopping", "error"
+]);
 
 function getPersistentSessionId() {
   const stored = window.localStorage.getItem(PERSISTENT_SESSION_STORAGE_KEY);
@@ -141,6 +144,14 @@ const state = {
     cfg_value: 2.0,
     inference_timesteps: 10,
     seed: -1
+  },
+  visual: {
+    baseMode: "idle",
+    baseCaption: "",
+    overrideTimer: null,
+    overrideToken: 0,
+    overridePriority: -1,
+    overrideSource: ""
   }
 };
 
@@ -791,6 +802,7 @@ async function loadLlmConfig() {
 
 async function browseForModel() {
   try {
+    projectVisualState({ state: "uploading", source: "local_model", phase: "selecting", duration_ms: 1200, priority: 30 });
     const result = await window.desktopApp.showModelFileDialog();
     if (result.canceled || !result.filePaths || result.filePaths.length === 0) {
       return;
@@ -875,6 +887,7 @@ async function applyLlmApiConfig() {
 
 async function browseForAudio() {
   try {
+    projectVisualState({ state: "uploading", source: "reference_audio", phase: "selecting", duration_ms: 1200, priority: 30 });
     const result = await window.desktopApp.showAudioFileDialog();
     if (result.canceled || !result.filePaths || result.filePaths.length === 0) {
       return;
@@ -938,6 +951,7 @@ async function browseForAssetsRoot() {
     return;
   }
   try {
+    projectVisualState({ state: "uploading", source: "assets", phase: "selecting", duration_ms: 1200, priority: 30 });
     const result = await window.desktopApp.chooseAssetsRoot();
     if (result.canceled) {
       return;
@@ -1144,10 +1158,11 @@ function setBackendState(text, tone) {
   }
 }
 
-function setOrbMode(mode, caption) {
+function renderOrbMode(mode, caption, effect) {
   const visualState = {
     mode: mode || "idle",
-    caption: caption || ""
+    caption: caption || "",
+    effect: effect || null
   };
   window.__whisperaVisualState = visualState;
   window.dispatchEvent(new CustomEvent("whispera:orb-state", {
@@ -1162,6 +1177,52 @@ function setOrbMode(mode, caption) {
     els.orb.classList.add(`orb--${mode}`);
   }
   els.orbCaption.textContent = caption;
+}
+
+function clearVisualOverride() {
+  if (state.visual.overrideTimer) {
+    clearTimeout(state.visual.overrideTimer);
+    state.visual.overrideTimer = null;
+  }
+  state.visual.overridePriority = -1;
+  state.visual.overrideSource = "";
+  state.visual.overrideToken += 1;
+}
+
+function setOrbMode(mode, caption) {
+  const normalized = mode || "idle";
+  state.visual.baseMode = normalized;
+  state.visual.baseCaption = caption || "";
+  if (VISUAL_OVERRIDE_PREEMPT_MODES.has(normalized)) {
+    clearVisualOverride();
+  }
+  if (state.visual.overridePriority >= 0) {
+    return;
+  }
+  renderOrbMode(normalized, caption);
+}
+
+function projectVisualState(message) {
+  const visualMode = String(message.state || "").trim().toLowerCase();
+  if (!visualMode) return;
+  const priority = Math.max(0, Math.min(100, Number(message.priority) || 50));
+  const source = String(message.source || "agent");
+  if (state.visual.overridePriority > priority && state.visual.overrideSource !== source) return;
+  clearVisualOverride();
+  state.visual.overridePriority = priority;
+  state.visual.overrideSource = source;
+  const token = state.visual.overrideToken;
+  renderOrbMode(visualMode, `${source} · ${message.phase || "active"}`, message.effect);
+  const requestedDuration = Number(message.duration_ms);
+  if (!Number.isFinite(requestedDuration) || requestedDuration <= 0) {
+    return;
+  }
+  const durationMs = Math.max(250, Math.min(10_000, requestedDuration));
+  state.visual.overrideTimer = window.setTimeout(() => {
+    if (state.visual.overrideToken !== token) return;
+    clearVisualOverride();
+    renderOrbMode(state.visual.baseMode, state.visual.baseCaption);
+  }, durationMs);
 }
 
 function setFlowStep(el, stateName) {
@@ -1710,7 +1771,10 @@ function handleRealtimeMessage(message) {
       state.currentAssistantMessageId = null;
       beginConversationMessage("user", "Transcribing...", "ASR", "active");
       setTurnPhase("asr");
-      setOrbMode("receiving", "Speech segment captured. ASR is transcribing.");
+      setOrbMode("dictating", "Speech segment captured. ASR is transcribing.");
+      break;
+    case "visual.state":
+      projectVisualState(message);
       break;
     case "asr.completed":
     case "user_text":
@@ -1770,6 +1834,7 @@ function handleRealtimeMessage(message) {
       break;
     case "tts.configured":
       appendLog("tts.configured", message);
+      projectVisualState({ state: "notifying", source: "tts", phase: "configured", duration_ms: 900, priority: 35 });
       break;
     case "logging.configured":
       applyVoiceLoggingState({
