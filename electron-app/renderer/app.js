@@ -340,7 +340,7 @@ function flushPendingTextRequest(reason = "direct") {
   }
 
   setConversationStage("user", "Done", "done");
-  setOrbMode("live", "Text input sent. Waiting for the assistant.");
+  setOrbMode("sending", "Text input sent. Waiting for the assistant.");
   appendLog("text.input.sent", {
     reason,
     attempt: pending.attempts,
@@ -1735,6 +1735,8 @@ function handleRealtimeMessage(message) {
     case "assistant.audio.completed":
       if (message.interrupted) {
         stopPlaybackQueue();
+      } else {
+        setOrbMode("thinking", "Speech segment completed. The assistant is continuing the turn.");
       }
       setConversationStage("assistant", message.interrupted ? "Interrupted" : "Spoken", message.interrupted ? "warn" : "done");
       break;
