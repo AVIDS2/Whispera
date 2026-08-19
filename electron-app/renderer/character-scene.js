@@ -94,7 +94,7 @@
     color: "black",
     scheme: "light",
     loginWrap: true,
-    followPointer: !reducedMotion,
+    followPointer: false,
     reduceMotion: reducedMotion
   });
   character.setInk("#111111");
@@ -113,12 +113,15 @@
   function applyState(rawState) {
     const normalized = rawState || "idle";
     const nextState = stateMap[normalized] || "idle";
+    const stateChanged = stage.dataset.state !== nextState;
     currentRawState = normalized;
     clearSettleTimer();
 
-    character.setMode("hold");
     character.setEmphasis(nextState === "dictating");
-    character.setState(nextState, { resetEyes: false });
+    if (stateChanged) {
+      character.setMode("hold");
+      character.setState(nextState, { resetEyes: false });
+    }
     stage.dataset.state = nextState;
 
     if (normalized === "waking") {
