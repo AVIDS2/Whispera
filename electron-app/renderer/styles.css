@@ -1478,3 +1478,566 @@ button {
     width: min(92%, 340px);
   }
 }
+
+/* -------------------------------------------------------------------------- */
+/* Native renderer surface system                                             */
+/*                                                                            */
+/* This is intentionally CSS-only. The renderer is a vanilla Electron view;  */
+/* keeping the existing DOM and IDs avoids touching the voice/agent bridge.   */
+/* The tokens follow Material 3 surface/container semantics without adding a  */
+/* React/Tailwind runtime to the latency-sensitive voice window.              */
+/* -------------------------------------------------------------------------- */
+:root {
+  --surface-container: rgba(255, 252, 246, 0.84);
+  --surface-container-high: rgba(255, 252, 246, 0.94);
+  --surface-container-low: rgba(247, 240, 231, 0.72);
+  --outline: rgba(201, 184, 166, 0.72);
+  --outline-strong: rgba(143, 122, 95, 0.56);
+  --primary: #5d7658;
+  --primary-container: #e2eadf;
+  --on-primary-container: #33412f;
+  --secondary-container: #eee3d3;
+  --on-secondary-container: #5f4b36;
+  --error-container: #f4ded9;
+  --focus-ring: rgba(93, 118, 88, 0.42);
+  --shape-sm: 8px;
+  --shape-md: 12px;
+  --shape-lg: 16px;
+}
+
+/* Window chrome: clear hierarchy, with controls still draggable/non-draggable
+   exactly as the existing Electron contract expects. */
+.window-bar {
+  min-height: 44px;
+  padding: 0 2px;
+}
+
+.window-brand {
+  gap: 10px;
+  color: var(--text);
+  letter-spacing: 0.01em;
+}
+
+.brand-subtitle {
+  padding-left: 10px;
+  border-left: 1px solid var(--outline);
+  color: var(--muted);
+  letter-spacing: 0.03em;
+}
+
+.brand-mark {
+  width: 9px;
+  height: 9px;
+  background: var(--primary);
+  box-shadow: 0 0 0 5px rgba(93, 118, 88, 0.14);
+}
+
+.session-stages {
+  padding: 3px;
+  border: 1px solid var(--outline);
+  border-radius: 999px;
+  background: var(--surface-container-low);
+}
+
+.header-stage {
+  min-height: 28px;
+  border-color: transparent;
+  border-radius: 999px;
+  background: transparent;
+}
+
+.header-stage.stage-pill--active,
+.header-stage.stage-pill--done {
+  border-color: rgba(93, 118, 88, 0.24);
+  background: var(--primary-container);
+  color: var(--on-primary-container);
+}
+
+.status-pill {
+  min-height: 32px;
+  border-radius: 999px;
+  background: var(--surface-container);
+  font-weight: 600;
+}
+
+.win-btn {
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  background: var(--surface-container);
+  transition: background 140ms ease, border-color 140ms ease, color 140ms ease,
+    transform 140ms ease;
+}
+
+.win-btn:active,
+.primary-btn:active,
+.ghost-btn:active,
+.send-btn:active,
+.llm-mode-btn:active {
+  transform: translateY(1px);
+}
+
+/* Keep the three-column shell, but make each surface legible over the
+   character scene and less like unrelated floating cards. */
+.chat-layout {
+  gap: 14px;
+  grid-template-columns: minmax(230px, 292px) minmax(320px, 1fr) minmax(320px, 410px);
+}
+
+.side-console {
+  gap: 10px;
+}
+
+.tool-panel {
+  border-color: var(--outline);
+  border-radius: var(--shape-lg);
+  background: var(--surface-container-high);
+  box-shadow: 0 18px 44px rgba(84, 64, 45, 0.12);
+  backdrop-filter: blur(16px);
+}
+
+.tool-view {
+  padding: 20px;
+  scrollbar-gutter: stable;
+}
+
+.tool-view__header {
+  position: relative;
+  padding-bottom: 12px;
+  border-bottom: 1px solid rgba(201, 184, 166, 0.48);
+}
+
+.tool-view__header::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  bottom: -1px;
+  width: 34px;
+  height: 2px;
+  border-radius: 999px;
+  background: var(--primary);
+}
+
+.tool-view__header[style] {
+  margin-top: 26px !important;
+}
+
+.tool-view h2 {
+  font-size: 17px;
+  letter-spacing: -0.01em;
+}
+
+.panel-kicker,
+.status-section__kicker {
+  color: var(--primary);
+  letter-spacing: 0.08em;
+}
+
+/* The four bottom controls become an M3 navigation rail: a single container,
+   clear selection, and a tooltip/label that does not depend on JS. */
+.tool-dock {
+  min-height: 76px;
+  padding: 10px 12px;
+  gap: 8px;
+  border: 1px solid var(--outline);
+  border-radius: var(--shape-lg);
+  background: var(--surface-container);
+  box-shadow: 0 12px 30px rgba(84, 64, 45, 0.1);
+  backdrop-filter: blur(12px);
+}
+
+.tool-tab {
+  width: 58px;
+  height: 56px;
+  border-radius: var(--shape-md);
+  color: var(--muted);
+  transition: color 140ms ease, background 140ms ease, transform 140ms ease;
+}
+
+.tool-tab::before {
+  inset: 2px;
+  border: 1px solid transparent;
+  border-radius: var(--shape-md);
+  background: transparent;
+  box-shadow: none;
+  transform: none;
+}
+
+.tool-tab::after {
+  content: attr(aria-label);
+  position: absolute;
+  left: 50%;
+  bottom: -30px;
+  z-index: 4;
+  min-width: max-content;
+  padding: 5px 8px;
+  border: 1px solid var(--outline);
+  border-radius: 7px;
+  background: var(--surface-solid);
+  color: var(--text);
+  box-shadow: 0 8px 20px rgba(84, 64, 45, 0.14);
+  font-size: 11px;
+  line-height: 1.2;
+  opacity: 0;
+  pointer-events: none;
+  transform: translate(-50%, -3px);
+  transition: opacity 120ms ease, transform 120ms ease;
+}
+
+.tool-tab:hover::after,
+.tool-tab:focus-visible::after {
+  opacity: 1;
+  transform: translate(-50%, 0);
+}
+
+.tool-tab:hover,
+.tool-tab:focus-visible {
+  color: var(--on-primary-container);
+  background: rgba(226, 234, 223, 0.5);
+}
+
+.tool-tab[aria-pressed="true"],
+.tool-tab.is-active {
+  color: var(--on-primary-container);
+  background: var(--primary-container);
+}
+
+.tool-tab[aria-pressed="true"]::before,
+.tool-tab.is-active::before {
+  border-color: rgba(93, 118, 88, 0.32);
+  background: transparent;
+  transform: none;
+}
+
+.tool-tab__icon {
+  width: 23px;
+  height: 23px;
+  opacity: 0.82;
+}
+
+.tool-tab__label {
+  position: relative;
+  width: auto;
+  height: auto;
+  overflow: visible;
+  clip: auto;
+  color: currentColor;
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+/* Forms: grouped fields read like a compact settings surface rather than a
+   stack of anonymous inputs. */
+.voice-form {
+  gap: 14px;
+}
+
+.llm-form,
+.tool-view > .voice-form {
+  padding: 14px;
+  border: 1px solid rgba(201, 184, 166, 0.6);
+  border-radius: var(--shape-md);
+  background: var(--surface-container-low);
+}
+
+.llm-form {
+  margin-bottom: 10px;
+}
+
+.llm-mode-switch {
+  gap: 4px;
+  padding: 4px;
+  border-radius: 10px;
+  background: rgba(235, 226, 215, 0.7);
+}
+
+.llm-mode-btn {
+  min-height: 36px;
+  border-radius: 8px;
+  font-size: 12px;
+}
+
+.llm-mode-btn.is-active {
+  border-color: rgba(93, 118, 88, 0.3);
+  background: var(--primary-container);
+  color: var(--on-primary-container);
+  box-shadow: 0 2px 5px rgba(84, 64, 45, 0.08);
+}
+
+.field {
+  gap: 7px;
+}
+
+.field > span {
+  color: var(--muted);
+  font-size: 11px;
+  letter-spacing: 0.03em;
+}
+
+.field input,
+.field select,
+.field textarea {
+  min-height: 40px;
+  border-color: var(--outline);
+  border-radius: 9px;
+  background: rgba(255, 252, 246, 0.86);
+  padding: 10px 11px;
+  transition: border-color 140ms ease, box-shadow 140ms ease, background 140ms ease;
+}
+
+.field textarea {
+  min-height: 84px;
+}
+
+.field input:hover,
+.field select:hover,
+.field textarea:hover {
+  border-color: var(--outline-strong);
+}
+
+.field input:focus,
+.field select:focus,
+.field textarea:focus {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 3px var(--focus-ring);
+  background: var(--surface-solid);
+}
+
+.file-picker-row {
+  gap: 6px;
+}
+
+.primary-btn,
+.ghost-btn {
+  min-height: 40px;
+  border-radius: 10px;
+  font-size: 12px;
+  font-weight: 700;
+  transition: background 140ms ease, border-color 140ms ease, color 140ms ease,
+    box-shadow 140ms ease, transform 140ms ease;
+}
+
+.primary-btn {
+  border-color: rgba(93, 118, 88, 0.42);
+  background: var(--primary-container);
+  color: var(--on-primary-container);
+}
+
+.primary-btn:hover {
+  border-color: rgba(93, 118, 88, 0.58);
+  background: #d7e4d2;
+  box-shadow: 0 5px 12px rgba(84, 64, 45, 0.1);
+}
+
+.ghost-btn {
+  border-color: var(--outline);
+  background: var(--surface-container-high);
+}
+
+.ghost-btn:hover {
+  border-color: var(--outline-strong);
+  background: var(--surface-solid);
+  box-shadow: 0 4px 10px rgba(84, 64, 45, 0.08);
+}
+
+button:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+
+.voice-status {
+  padding: 2px 1px;
+  color: var(--muted);
+}
+
+.llm-model-info,
+.status-section,
+.log-capture-control,
+.empty-state {
+  border-radius: var(--shape-md);
+  background: rgba(255, 252, 246, 0.68);
+}
+
+.status-section {
+  padding: 14px;
+}
+
+.resource-item {
+  min-height: 38px;
+  border-radius: 9px;
+  background: rgba(247, 240, 231, 0.72);
+}
+
+.resource-badge {
+  min-height: 26px;
+  border-radius: 999px;
+}
+
+.log-capture-control {
+  padding: 13px 14px;
+}
+
+.service-log-folder-btn {
+  border-radius: 10px;
+}
+
+/* Conversation and composer share the same surface language as settings. */
+.conversation__scroll {
+  padding-right: 8px;
+  gap: 12px;
+  scrollbar-gutter: stable;
+}
+
+.message {
+  width: min(90%, 360px);
+  gap: 7px;
+}
+
+.message__bubble {
+  min-height: 52px;
+  padding: 13px 15px;
+  border-color: rgba(201, 184, 166, 0.78);
+  border-radius: 14px;
+  box-shadow: 0 7px 18px rgba(84, 64, 45, 0.07);
+}
+
+.message--assistant .message__bubble {
+  background: rgba(255, 252, 246, 0.88);
+}
+
+.message--user .message__bubble {
+  border-color: rgba(135, 155, 131, 0.48);
+  background: rgba(226, 234, 223, 0.88);
+}
+
+.text-composer {
+  min-height: 64px;
+  grid-template-columns: minmax(0, 1fr) 48px;
+  padding: 7px 8px 7px 14px;
+  border-color: var(--outline);
+  border-radius: 16px;
+  background: var(--surface-container-high);
+  box-shadow: 0 14px 30px rgba(84, 64, 45, 0.12);
+  backdrop-filter: blur(12px);
+}
+
+.text-composer input {
+  height: 46px;
+  padding-inline: 2px 8px;
+}
+
+.send-btn {
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+}
+
+.send-btn:hover {
+  background: var(--primary-container);
+}
+
+.conversation__actions {
+  min-height: 76px;
+  padding: 12px 0;
+}
+
+.call-controls {
+  gap: 12px;
+  padding: 6px 10px;
+  border: 1px solid var(--outline);
+  border-radius: 999px;
+  background: var(--surface-container);
+  box-shadow: 0 10px 24px rgba(84, 64, 45, 0.1);
+  backdrop-filter: blur(10px);
+}
+
+.call-btn {
+  width: 44px;
+  height: 44px;
+}
+
+.call-btn::before {
+  border-color: transparent;
+  background: transparent;
+  box-shadow: none;
+}
+
+.call-btn:hover::before {
+  background: rgba(226, 234, 223, 0.68);
+}
+
+.call-btn--start:hover::before {
+  background: var(--primary-container);
+}
+
+.call-btn--stop:hover::before {
+  background: var(--error-container);
+}
+
+@media (max-width: 1120px) {
+  .chat-layout {
+    grid-template-columns: 224px minmax(300px, 1fr);
+  }
+
+  .tool-dock {
+    justify-content: center;
+  }
+}
+
+@media (max-width: 760px) {
+  .tool-dock {
+    justify-content: flex-start;
+    overflow-x: auto;
+  }
+
+  .tool-tab::after {
+    bottom: auto;
+    top: -34px;
+  }
+
+  .text-composer {
+    width: 100%;
+  }
+}
+
+/* Material Symbols are bundled locally through the Electron dependency tree. */
+.material-symbols-rounded {
+  font-variation-settings: "FILL" 0, "wght" 450, "GRAD" 0, "opsz" 24;
+  letter-spacing: 0;
+  user-select: none;
+}
+
+.win-btn .material-symbols-rounded {
+  font-size: 18px;
+}
+
+span.tool-tab__icon,
+span.call-btn__icon,
+span.send-btn__icon {
+  display: grid;
+  place-items: center;
+  object-fit: unset;
+}
+
+span.tool-tab__icon {
+  font-size: 23px;
+}
+
+span.call-btn__icon {
+  font-size: 22px;
+}
+
+span.send-btn__icon {
+  color: var(--primary);
+  font-size: 24px;
+}
+
+.tool-tab[aria-pressed="true"] .material-symbols-rounded,
+.tool-tab.is-active .material-symbols-rounded {
+  font-variation-settings: "FILL" 1, "wght" 500, "GRAD" 0, "opsz" 24;
+}
