@@ -64,7 +64,7 @@
     searching: "searching",
     working: "working",
     sending: "sending",
-    speaking: "dictating",
+    speaking: "humming",
     waking: "waking",
     sleeping: "sleeping",
     loading: "loading",
@@ -117,7 +117,7 @@
     currentRawState = normalized;
     clearSettleTimer();
 
-    character.setEmphasis(nextState === "dictating");
+    character.setEmphasis(normalized === "speaking");
     if (stateChanged) {
       character.setMode("hold");
       character.setState(nextState, { resetEyes: false });

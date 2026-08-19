@@ -94,6 +94,7 @@ const state = {
   playbackAnalyser: null,
   playbackNextTime: 0,
   playbackSources: new Set(),
+  assistantTurnCompleted: false,
   phase: "idle",
   speechActive: false,
   serviceBusy: false,
@@ -189,6 +190,14 @@ function getReadyOrbMessage() {
   return isVoiceSessionActive()
     ? "Realtime channel connected. Microphone is streaming."
     : "Realtime channel connected. Text input is ready.";
+}
+
+function settleAssistantVisualAfterPlayback() {
+  if (!state.assistantTurnCompleted || state.playbackSources.size > 0) {
+    return;
+  }
+  setConversationStage("assistant", "Done", "done");
+  setOrbMode(getReadyOrbMode(), "Playback completed. Ready for the next user utterance.");
 }
 
 function clearPendingTextRetry() {
@@ -1424,6 +1433,7 @@ async function playPcmF32Chunk(data, sampleRate) {
   state.playbackSources.add(source);
   source.onended = () => {
     state.playbackSources.delete(source);
+    settleAssistantVisualAfterPlayback();
   };
 
   const startAt = Math.max(audioContext.currentTime + 0.02, state.playbackNextTime || 0);
@@ -1432,6 +1442,7 @@ async function playPcmF32Chunk(data, sampleRate) {
 }
 
 function stopPlaybackQueue() {
+  state.assistantTurnCompleted = false;
   for (const source of state.playbackSources) {
     try {
       source.stop();
@@ -1707,6 +1718,7 @@ function handleRealtimeMessage(message) {
       break;
     case "assistant.started":
     case "generating":
+      state.assistantTurnCompleted = false;
       if (state.pendingTextRequest?.dispatched) {
         clearPendingTextRequest();
       }
@@ -1718,9 +1730,15 @@ function handleRealtimeMessage(message) {
       break;
     case "assistant.delta":
       appendConversationText("assistant", message.text);
+      if (state.playbackSources.size === 0) {
+        setOrbMode("working", "The assistant is composing the response.");
+      }
       break;
     case "text":
       appendConversationText("assistant", message.content);
+      if (state.playbackSources.size === 0) {
+        setOrbMode("working", "The assistant is composing the response.");
+      }
       break;
     case "assistant.audio.start":
       void ensurePlaybackContext();
@@ -1736,9 +1754,15 @@ function handleRealtimeMessage(message) {
       if (message.interrupted) {
         stopPlaybackQueue();
       } else {
-        setOrbMode("thinking", "Speech segment completed. The assistant is continuing the turn.");
+        // This completes one streamed TTS segment, not audible playback of the
+        // whole turn. Scheduled Web Audio sources still own speaking state.
+        setOrbMode("speaking", "TTS audio is playing.");
       }
-      setConversationStage("assistant", message.interrupted ? "Interrupted" : "Spoken", message.interrupted ? "warn" : "done");
+      setConversationStage(
+        "assistant",
+        message.interrupted ? "Interrupted" : "Speaking",
+        message.interrupted ? "warn" : "active"
+      );
       break;
     case "assistant.audio.error":
       setConversationStage("assistant", "Audio Error", "warn");
@@ -1755,6 +1779,7 @@ function handleRealtimeMessage(message) {
       break;
     case "assistant.completed":
     case "done":
+      state.assistantTurnCompleted = !message.interrupted;
       if (message.interrupted) {
         stopPlaybackQueue();
         setTurnPhase(getReadyTurnPhase());
@@ -1772,7 +1797,12 @@ function handleRealtimeMessage(message) {
           break;
         }
         setTurnPhase("completed");
-        setOrbMode(getReadyOrbMode(), "Turn completed. Ready for the next user utterance.");
+        if (state.playbackSources.size > 0) {
+          setConversationStage("assistant", "Speaking", "active");
+          setOrbMode("speaking", "The response is complete. Finishing queued audio playback.");
+        } else {
+          settleAssistantVisualAfterPlayback();
+        }
         schedulePendingTextFlush("assistant.completed", 0);
       }
       break;
