@@ -38,6 +38,20 @@ Click `Start Voice Session` in the app. Electron will start services in this ord
 
 Click `Stop Voice Session` before closing if you want to release the local model processes immediately. App quit also cleans up services started by Electron.
 
+## Visual renderer
+
+The native renderer uses the vendored Grok character study engine by default.
+It consumes the existing `whispera:orb-state` UI event only; it does not own or
+gate microphone capture, VAD, ASR, Pi requests, TTS, playback, or interruption.
+
+Append `?visual=orb` to `renderer/index.html` while developing to load the
+previous Three.js orb instead. In this mode the character engine is not loaded,
+so it remains a meaningful visual-performance fallback.
+
+The vendored character implementation is private, learning-only material. See
+`renderer/vendor/grok-character/SOURCE.md` and `UPSTREAM.md` before publishing
+or redistributing a build.
+
 Service stdout/stderr is mirrored into the in-app Logs panel and full log files under Electron user data. Use `Logs -> Open Service Log Folder` to inspect complete `realtime` and `llama` output.
 
 Optional overrides:

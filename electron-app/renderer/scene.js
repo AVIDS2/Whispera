@@ -140,8 +140,16 @@ const ORB_TINTS = {
   idle: new THREE.Color("#9cc8ad"),
   live: new THREE.Color("#9cc8ad"),
   listening: new THREE.Color("#7fc8d8"),
+  receiving: new THREE.Color("#7fc8d8"),
+  thinking: new THREE.Color("#b29ad8"),
+  searching: new THREE.Color("#8fb8d8"),
+  working: new THREE.Color("#d6b06f"),
+  sending: new THREE.Color("#d6b06f"),
   speaking: new THREE.Color("#e3a56f"),
+  waking: new THREE.Color("#9cc8ad"),
   sleeping: new THREE.Color("#8d929f"),
+  loading: new THREE.Color("#b8aa96"),
+  stopping: new THREE.Color("#8d929f"),
   error: new THREE.Color("#d88378")
 };
 

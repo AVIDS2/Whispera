@@ -1136,8 +1136,13 @@ function setBackendState(text, tone) {
 }
 
 function setOrbMode(mode, caption) {
+  const visualState = {
+    mode: mode || "idle",
+    caption: caption || ""
+  };
+  window.__whisperaVisualState = visualState;
   window.dispatchEvent(new CustomEvent("whispera:orb-state", {
-    detail: { mode: mode || "idle" }
+    detail: visualState
   }));
   if (!els.orb || !els.orbCaption) {
     return;
@@ -1656,13 +1661,13 @@ function handleRealtimeMessage(message) {
       break;
     case "assistant.sleep_state":
       if (message.sleeping) {
-        setOrbMode("", `Jarvis is sleeping. Say ${message.wake_word_phrase || "the wake phrase"} to wake it.`);
+        setOrbMode("sleeping", `Jarvis is sleeping. Say ${message.wake_word_phrase || "the wake phrase"} to wake it.`);
       }
       break;
     case "assistant.awake":
       stopPlaybackQueue();
       setTurnPhase("listening");
-      setOrbMode("listening", "Jarvis is awake. Listening for your request.");
+      setOrbMode("waking", "Jarvis is awake. Listening for your request.");
       break;
     case "server.ready":
       setBackendState("WebSocket Live", "live");
@@ -1684,7 +1689,7 @@ function handleRealtimeMessage(message) {
       } else if (state.speechActive && state.phase === "listening") {
         state.speechActive = false;
         setTurnPhase("speech-ended");
-        setOrbMode("live", "Speech ended. Waiting for ASR.");
+        setOrbMode("receiving", "Speech ended. Waiting for ASR.");
       } else if (state.phase === "idle" || state.phase === "completed" || state.phase === "listening") {
         setOrbMode("live", "Waiting for the next speech segment.");
       }
@@ -1694,7 +1699,7 @@ function handleRealtimeMessage(message) {
       state.currentAssistantMessageId = null;
       beginConversationMessage("user", "Transcribing...", "ASR", "active");
       setTurnPhase("asr");
-      setOrbMode("listening", "Speech segment captured. ASR is transcribing.");
+      setOrbMode("receiving", "Speech segment captured. ASR is transcribing.");
       break;
     case "asr.completed":
     case "user_text":
@@ -1709,7 +1714,7 @@ function handleRealtimeMessage(message) {
         beginConversationMessage("assistant", "", "LLM", "active");
       }
       setTurnPhase("llm");
-      setOrbMode("live", "LLM is thinking...");
+      setOrbMode("thinking", "LLM is thinking...");
       break;
     case "assistant.delta":
       appendConversationText("assistant", message.text);
@@ -1735,7 +1740,7 @@ function handleRealtimeMessage(message) {
       break;
     case "assistant.audio.error":
       setConversationStage("assistant", "Audio Error", "warn");
-      setOrbMode("", "TTS failed while generating audio.");
+      setOrbMode("error", "TTS failed while generating audio.");
       break;
     case "tts.configured":
       appendLog("tts.configured", message);
@@ -1761,11 +1766,11 @@ function handleRealtimeMessage(message) {
         } else if (assistantMessage && !(assistantMessage.text || "").trim()) {
           setConversationText("assistant", "LLM returned no speakable text.", "Error", "warn");
           setBackendState("LLM Empty", "warn");
-          setOrbMode("", "LLM completed without text. Check whether thinking mode is disabled.");
+          setOrbMode("error", "LLM completed without text. Check whether thinking mode is disabled.");
           break;
         }
         setTurnPhase("completed");
-        setOrbMode("live", "Turn completed. Ready for the next user utterance.");
+        setOrbMode(getReadyOrbMode(), "Turn completed. Ready for the next user utterance.");
         schedulePendingTextFlush("assistant.completed", 0);
       }
       break;
@@ -1774,7 +1779,7 @@ function handleRealtimeMessage(message) {
       setConversationText("assistant", `LLM error: ${message.message || "unknown error"}`, "Error", "warn");
       setBackendState("LLM Error", "warn");
       setOrbMode(
-        "",
+        "error",
         state.llm.mode === "api"
           ? "LLM request failed. Check the remote API base URL, key, and model name."
           : "LLM request failed. Check the local LLM server."
@@ -1785,7 +1790,7 @@ function handleRealtimeMessage(message) {
       setTurnPhase(getReadyTurnPhase());
       setConversationText("user", `ASR error: ${message.message || "unknown error"}`, "Error", "warn");
       setBackendState("ASR Error", "warn");
-      setOrbMode("", "ASR failed while processing the speech segment.");
+      setOrbMode("error", "ASR failed while processing the speech segment.");
       schedulePendingTextFlush("asr.error", 120);
       break;
     case "interrupt.ack":
@@ -1818,7 +1823,7 @@ function handleRealtimeMessage(message) {
       setTurnPhase(getReadyTurnPhase());
       setConversationText("assistant", `Backend error: ${message.message || "unknown error"}`, "Error", "warn");
       setBackendState("Backend Error", "warn");
-      setOrbMode("", "The backend reported an error.");
+      setOrbMode("error", "The backend reported an error.");
       break;
     default:
       break;
@@ -1849,7 +1854,7 @@ async function connectRealtime(options = {}) {
   } catch (error) {
     appendLog("audio.context_error", String(error));
     setBackendState("Audio Output Error", "warn");
-    setOrbMode("", "Failed to initialize speaker playback.");
+    setOrbMode("error", "Failed to initialize speaker playback.");
     setTextComposerLoading(false);
     restorePendingTextDraft();
     return false;
@@ -1858,7 +1863,7 @@ async function connectRealtime(options = {}) {
   setServiceBusy(true);
   setBackendState("Starting Services", "warn");
   setOrbMode(
-    "",
+    "loading",
     state.llm.mode === "api"
       ? "Starting realtime backend with remote LLM API..."
       : "Starting llama-server and realtime backend..."
@@ -1876,7 +1881,7 @@ async function connectRealtime(options = {}) {
   } catch (error) {
     appendLog("services.start_error", String(error));
     setBackendState("Service Start Failed", "warn");
-    setOrbMode("", "Failed to start local services. Check the service log.");
+    setOrbMode("error", "Failed to start local services. Check the service log.");
     setServiceBusy(false);
     setTextComposerLoading(false);
     restorePendingTextDraft();
@@ -1892,7 +1897,7 @@ async function connectRealtime(options = {}) {
     } catch (error) {
       appendLog("mic.error", String(error));
       setBackendState("Microphone Error", "warn");
-      setOrbMode("", "Microphone access failed.");
+      setOrbMode("error", "Microphone access failed.");
       if (window.desktopApp.stopVoiceServices) {
         await window.desktopApp.stopVoiceServices().catch((stopError) => appendLog("services.stop_error", String(stopError)));
       }
@@ -1940,7 +1945,7 @@ async function connectRealtime(options = {}) {
     setServiceBusy(false);
     setTextComposerLoading(false);
     setBackendState("WebSocket Error", "warn");
-    setOrbMode("", "WebSocket failed to connect.");
+    setOrbMode("error", "WebSocket failed to connect.");
   };
 
   ws.onclose = async () => {
@@ -1956,7 +1961,7 @@ async function connectRealtime(options = {}) {
     setTurnPhase("idle");
     setConnected(false);
     setBackendState("Backend Offline", "warn");
-    setOrbMode("", "Realtime connection closed.");
+    setOrbMode("error", "Realtime connection closed.");
     await releaseMicrophone();
     await releasePlayback();
   };
@@ -2023,7 +2028,7 @@ async function disconnectRealtime() {
   state.textInputEnabled = false;
   setTextComposerLoading(false);
   setBackendState("Stopping Session", "warn");
-  setOrbMode("", "Stopping realtime session and local services...");
+  setOrbMode("stopping", "Stopping realtime session and local services...");
   clearConversation();
 
   try {
@@ -2037,7 +2042,7 @@ async function disconnectRealtime() {
   } catch (error) {
     appendLog("services.stop_error", String(error));
     setBackendState("Stop Failed", "warn");
-    setOrbMode("", "Failed to stop local services cleanly.");
+    setOrbMode("error", "Failed to stop local services cleanly.");
   } finally {
     setServiceBusy(false);
     setConnected(false);
