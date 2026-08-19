@@ -166,11 +166,15 @@ class RealtimeAppConfig:
     echo_cancellation_stream_delay_ms: int = 50
     timing_log_path: str = str(Path(__file__).resolve().parents[2] / "jarvis" / "runtime" / "diagnostics" / "turn-timings.jsonl")
     wake_word_enabled: bool = True
-    wake_word_model_dir: str = str(Path(__file__).resolve().parents[2] / "jarvis" / "runtime" / "wakeword")
-    wake_word_model_file: str = "hey_jarvis_v0.1.onnx"
-    wake_word_model_key: str = "hey_jarvis_v0.1"
-    wake_word_phrase: str = "Hey Jarvis"
-    wake_word_threshold: float = 0.65
+    wake_word_model_dir: str = str(
+        Path(__file__).resolve().parents[2]
+        / "jarvis"
+        / "runtime"
+        / "wakeword"
+        / "sherpa-onnx-kws-zipformer-wenetspeech-3.3M-2024-01-01-mobile"
+    )
+    wake_word_keyword: str = "x iǎo ài t óng x ué :2.0 #0.5 @小爱同学"
+    wake_word_phrase: str = "小爱同学"
     tts_enabled: bool = False
     tts_mode: str = "local"
     tts_model_path: str | None = None
@@ -267,9 +271,7 @@ class RealtimeRuntime:
             try:
                 self.wake_word = WakeWordDetector(
                     config.wake_word_model_dir,
-                    model_file=config.wake_word_model_file,
-                    model_key=config.wake_word_model_key,
-                    threshold=config.wake_word_threshold,
+                    keyword=config.wake_word_keyword,
                 )
             except Exception as exc:
                 self.wake_word_error = str(exc)
@@ -1413,21 +1415,25 @@ def parse_args() -> RealtimeAppConfig:
     wake_word_group.add_argument("--disable-wake-word", action="store_true")
     parser.add_argument(
         "--wake-word-model-dir",
-        default=os.getenv("MINIMIND_WAKE_WORD_MODEL_DIR", str(Path(__file__).resolve().parents[2] / "jarvis" / "runtime" / "wakeword")),
+        default=os.getenv(
+            "MINIMIND_WAKE_WORD_MODEL_DIR",
+            str(
+                Path(__file__).resolve().parents[2]
+                / "jarvis"
+                / "runtime"
+                / "wakeword"
+                / "sherpa-onnx-kws-zipformer-wenetspeech-3.3M-2024-01-01-mobile"
+            ),
+        ),
     )
     parser.add_argument(
-        "--wake-word-model-file",
-        default=os.getenv("MINIMIND_WAKE_WORD_MODEL_FILE", "hey_jarvis_v0.1.onnx"),
-    )
-    parser.add_argument(
-        "--wake-word-model-key",
-        default=os.getenv("MINIMIND_WAKE_WORD_MODEL_KEY", "hey_jarvis_v0.1"),
+        "--wake-word-keyword",
+        default=os.getenv("MINIMIND_WAKE_WORD_KEYWORD", "x iǎo ài t óng x ué :2.0 #0.5 @小爱同学"),
     )
     parser.add_argument(
         "--wake-word-phrase",
-        default=os.getenv("MINIMIND_WAKE_WORD_PHRASE", "Hey Jarvis"),
+        default=os.getenv("MINIMIND_WAKE_WORD_PHRASE", "小爱同学"),
     )
-    parser.add_argument("--wake-word-threshold", default=0.65, type=float)
     tts_group = parser.add_mutually_exclusive_group()
     tts_group.add_argument("--enable-tts", action="store_true")
     tts_group.add_argument("--disable-tts", action="store_true")
@@ -1474,10 +1480,8 @@ def parse_args() -> RealtimeAppConfig:
         timing_log_path=args.timing_log_path,
         wake_word_enabled=wake_word_enabled,
         wake_word_model_dir=args.wake_word_model_dir,
-        wake_word_model_file=args.wake_word_model_file,
-        wake_word_model_key=args.wake_word_model_key,
+        wake_word_keyword=args.wake_word_keyword,
         wake_word_phrase=args.wake_word_phrase,
-        wake_word_threshold=args.wake_word_threshold,
         tts_enabled=bool(args.enable_tts and not args.disable_tts),
         tts_mode=args.tts_mode,
         tts_model_path=args.tts_model_path,
