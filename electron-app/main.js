@@ -9,6 +9,7 @@ const LLAMA_HTTP_BASE = process.env.MINIMIND_LLM_BASE_URL || "http://127.0.0.1:8
 const JARVIS_BRIDGE_URL = process.env.MINIMIND_JARVIS_BRIDGE_URL || "";
 const JARVIS_BRIDGE_MODEL = process.env.MINIMIND_JARVIS_BRIDGE_MODEL || "mimo-v2.5";
 const JARVIS_WEB_URL = process.env.JARVIS_WEB_URL || "";
+const disableHardwareGpu = /^(1|true|yes)$/i.test(process.env.JARVIS_DISABLE_GPU || "0");
 const MEMORY_ENABLED = !/^(0|false|no)$/i.test(process.env.MINIMIND_MEMORY_ENABLED || "0");
 const MEMORY_EMBEDDER_HTTP_BASE = process.env.MINIMIND_MEMORY_EMBEDDER_BASE_URL || "http://127.0.0.1:8081";
 const DEV_REPO_ROOT = path.resolve(__dirname, "..");
@@ -22,6 +23,14 @@ const DEFAULT_VAD_MODEL_PATH = path.join(REPO_ROOT, "model", "vad", "silero_vad.
 const configuredStartTimeoutMs = Number(process.env.MINIMIND_SERVICE_START_TIMEOUT_MS || 180000);
 const DEFAULT_START_TIMEOUT_MS = Number.isFinite(configuredStartTimeoutMs) ? configuredStartTimeoutMs : 180000;
 const WINDOW_ICON_PATH = path.join(__dirname, "build", "icon.ico");
+
+// The native voice window is mostly SVG/CSS. On affected Windows drivers,
+// Chromium GPU composition can blank the whole Electron surface while the
+// backend keeps running. Keep software composition opt-in so the Web debug UI
+// can retain its normal GPU path, while the desktop launcher can opt out.
+if (disableHardwareGpu) {
+  app.disableHardwareAcceleration();
+}
 
 const hasSingleInstanceLock = app.requestSingleInstanceLock();
 if (!hasSingleInstanceLock) {
@@ -461,6 +470,9 @@ let tray = null;
 let quitRequested = false;
 let serviceStartPromise = null;
 let serviceStopPromise = null;
+let rendererRecoveryTimer = null;
+let rendererRecoveryWindowStartedAt = 0;
+let rendererRecoveryAttempts = 0;
 
 const managedServices = {
   llama: null,
@@ -522,6 +534,71 @@ function getServiceLogDir() {
   }
   return logDir;
 }
+
+function getElectronDiagnosticLogPath() {
+  return path.join(getServiceLogDir(), "electron-diagnostics.log");
+}
+
+function writeElectronDiagnostic(type, payload = {}) {
+  try {
+    const entry = {
+      at: new Date().toISOString(),
+      type,
+      ...payload
+    };
+    fs.appendFileSync(getElectronDiagnosticLogPath(), `${JSON.stringify(entry)}\n`, "utf8");
+  } catch (_) {
+    // Diagnostics must never interfere with the voice host.
+  }
+}
+
+function scheduleRendererRecovery(reason) {
+  if (quitRequested || !mainWindow || mainWindow.isDestroyed()) {
+    return;
+  }
+
+  const now = Date.now();
+  if (!rendererRecoveryWindowStartedAt || now - rendererRecoveryWindowStartedAt > 60_000) {
+    rendererRecoveryWindowStartedAt = now;
+    rendererRecoveryAttempts = 0;
+  }
+  if (rendererRecoveryAttempts >= 2) {
+    writeElectronDiagnostic("renderer.recovery_skipped", { reason, attempts: rendererRecoveryAttempts });
+    return;
+  }
+
+  rendererRecoveryAttempts += 1;
+  if (rendererRecoveryTimer) {
+    clearTimeout(rendererRecoveryTimer);
+  }
+  writeElectronDiagnostic("renderer.recovery_scheduled", {
+    reason,
+    attempt: rendererRecoveryAttempts
+  });
+  rendererRecoveryTimer = setTimeout(() => {
+    rendererRecoveryTimer = null;
+    if (!quitRequested && mainWindow && !mainWindow.isDestroyed()) {
+      writeElectronDiagnostic("renderer.recovery_reload", { reason });
+      mainWindow.reload();
+    }
+  }, 600);
+}
+
+app.on("child-process-gone", (_event, details = {}) => {
+  const type = String(details.type || "").toLowerCase();
+  writeElectronDiagnostic("child_process.gone", {
+    type: details.type || null,
+    reason: details.reason || null,
+    exitCode: details.exitCode ?? null,
+    serviceName: details.serviceName || null
+  });
+  if (type === "renderer" && details.reason && details.reason !== "clean-exit") {
+    scheduleRendererRecovery(`child-process:${details.reason}`);
+  }
+  if (type === "gpu" && details.reason && details.reason !== "clean-exit") {
+    scheduleRendererRecovery(`gpu:${details.reason}`);
+  }
+});
 
 function getTurnCaptureDir() {
   const captureDir = path.join(getServiceLogDir(), "session-captures");
@@ -1274,14 +1351,18 @@ function createWindow() {
     minHeight: 760,
     frame: !jarvisWebUrl,
     titleBarStyle: jarvisWebUrl ? "default" : "hidden",
-    backgroundColor: "#121417",
+    backgroundColor: "#f4efe7",
     icon: pathExists(WINDOW_ICON_PATH, "file") ? WINDOW_ICON_PATH : undefined,
     show: false,
     webPreferences: {
       preload: path.join(__dirname, "preload.js"),
       contextIsolation: true,
       nodeIntegration: false,
-      sandbox: false
+      sandbox: false,
+      // The voice transport must keep receiving audio while the tray window
+      // is hidden or minimized. Electron's default background throttling can
+      // otherwise delay VAD/UI events after returning from the tray.
+      backgroundThrottling: false
     }
   });
 
@@ -1292,9 +1373,47 @@ function createWindow() {
   // Some Windows GPU/frameless combinations never emit ready-to-show even
   // though the renderer finished loading. Keep the native voice host visible
   // once its document is ready instead of leaving only a tray process behind.
-  mainWindow.webContents.once("did-finish-load", () => {
+  mainWindow.webContents.on("did-finish-load", () => {
+    rendererRecoveryAttempts = 0;
+    rendererRecoveryWindowStartedAt = 0;
+    writeElectronDiagnostic("renderer.did_finish_load");
     if (mainWindow && !mainWindow.isDestroyed() && !mainWindow.isVisible()) {
       mainWindow.show();
+    }
+  });
+
+  mainWindow.webContents.on("did-start-loading", () => {
+    writeElectronDiagnostic("renderer.did_start_loading");
+  });
+
+  mainWindow.webContents.on("did-fail-load", (_event, errorCode, errorDescription, validatedURL, isMainFrame) => {
+    writeElectronDiagnostic("renderer.did_fail_load", {
+      errorCode,
+      errorDescription,
+      validatedURL,
+      isMainFrame
+    });
+    if (isMainFrame && errorCode !== -3) {
+      scheduleRendererRecovery(`load:${errorCode}`);
+    }
+  });
+
+  mainWindow.webContents.on("unresponsive", () => {
+    writeElectronDiagnostic("renderer.unresponsive");
+  });
+
+  mainWindow.webContents.on("responsive", () => {
+    writeElectronDiagnostic("renderer.responsive");
+  });
+
+  mainWindow.webContents.on("render-process-gone", (_event, details = {}) => {
+    writeElectronDiagnostic("renderer.process_gone", {
+      reason: details.reason || null,
+      exitCode: details.exitCode ?? null,
+      frame: details.frame ?? null
+    });
+    if (details.reason && details.reason !== "clean-exit") {
+      scheduleRendererRecovery(`render-process:${details.reason}`);
     }
   });
 
@@ -1309,6 +1428,14 @@ function createWindow() {
     }
     event.preventDefault();
     mainWindow.hide();
+  });
+
+  mainWindow.on("closed", () => {
+    if (rendererRecoveryTimer) {
+      clearTimeout(rendererRecoveryTimer);
+      rendererRecoveryTimer = null;
+    }
+    mainWindow = null;
   });
 
   if (jarvisWebUrl) {
