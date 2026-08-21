@@ -45,6 +45,8 @@ for (const attribute of delegatedDataAttributes) {
 const invokeChannels = [...preload.matchAll(/ipcRenderer\.invoke\("([^"]+)"/g)].map((match) => match[1]);
 const missingIpcHandlers = invokeChannels.filter((channel) => !main.includes(`ipcMain.handle("${channel}"`));
 assert.deepEqual(missingIpcHandlers, [], `preload channels without main handlers: ${missingIpcHandlers.join(", ")}`);
+assert.match(app, /button\.disabled = !actions\.has\(command\)/, "local music controls must not be gated by online login");
+assert.match(app, /本机播放控制仍可用/, "music auth copy must distinguish local controls from online login");
 
 for (const method of [...app.matchAll(/window\.desktop(App|Window)\.([A-Za-z0-9_]+)/g)].map((match) => `${match[1]}:${match[2]}`)) {
   const [surface, name] = method.split(":");

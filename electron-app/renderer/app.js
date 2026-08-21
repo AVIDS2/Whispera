@@ -1383,7 +1383,7 @@ function renderExtensionCatalog(payload) {
       ? auth.authenticated ? "ok" : "warn"
       : ["已配置", "已加载", "可用"].includes(extension.status) ? "ok" : "warn";
     const actionText = isMusic
-      ? (auth.authenticated ? "网易云音乐 CLI 已就绪，可控制本机播放器。" : "播放需要一次官方 CLI 登录；Jarvis 不会自动弹出重复登录流程。")
+      ? (auth.authenticated ? "网易云音乐 CLI 已就绪，可控制本机播放器。" : "在线点歌和搜索需要官方 CLI 登录；本机播放控制仍可用。")
       : (extension.description || "由 Agent bridge 管理的外部能力。");
     const capabilityHtml = (extension.tools || []).length
       ? `<div class="extension-card__capabilities"><span class="capability-label">已注册能力</span><div class="capability-chips">${(extension.tools || []).map((tool) => `<span class="capability-chip">${escapeHtml(toolLabels[tool] || tool)}</span>`).join("")}</div></div>`
@@ -1403,7 +1403,7 @@ function renderExtensionCatalog(payload) {
         <div class="extension-card__capabilities"><span class="capability-label">已验证能力</span><div class="capability-chips">${(extension.availableActions || []).map((action) => `<span class="capability-chip">${escapeHtml(musicActionLabels[action] || action)}</span>`).join("") || "<span class=\"capability-chip capability-chip--muted\">当前 CLI 未暴露</span>"}</div></div>
         <div class="music-auth-status ${auth.authenticated ? "music-auth-status--ok" : "music-auth-status--warn"}">
           <span class="material-symbols-rounded" aria-hidden="true">${auth.authenticated ? "verified_user" : "login"}</span>
-          <span>${escapeHtml(auth.authenticated ? (auth.message || "登录态有效") : `${auth.message || "官方登录态未验证"}；播放控制已锁定`)}</span>
+          <span>${escapeHtml(auth.authenticated ? (auth.message || "登录态有效") : `${auth.message || "官方登录态未验证"}；在线点歌未启用，本机控制不受影响`)}</span>
           ${auth.authenticated ? "" : '<button type="button" class="text-btn" data-start-netease-login>打开官方登录终端</button><button type="button" class="text-btn" data-copy-netease-login>复制登录命令</button>'}
         </div>
         <label class="music-volume" for="musicVolume">
@@ -1427,14 +1427,13 @@ function renderExtensionCatalog(payload) {
       card.querySelectorAll("[data-music-action]").forEach((button) => {
         const action = button.dataset.musicAction;
         const command = action === "previous" ? "prev" : action;
-        const canReadState = action === "state";
-        button.disabled = (!canReadState && !authenticated) || !actions.has(command);
-        if (!authenticated && !canReadState) button.title = "请先完成一次官方 CLI 登录";
+        button.disabled = !actions.has(command);
+        if (!authenticated && !button.disabled) button.title = "本机播放器控制，无需在线登录";
       });
       const volume = card.querySelector("[data-music-volume]");
       if (volume) {
-        volume.disabled = !authenticated || !actions.has("volume");
-        if (volume.disabled) volume.title = "请先完成一次官方 CLI 登录";
+        volume.disabled = !actions.has("volume");
+        if (!authenticated && !volume.disabled) volume.title = "本机播放器音量，无需在线登录";
       }
     }
     els.extensionCatalog.appendChild(card);
