@@ -19,12 +19,18 @@ const els = {
   httpBase: document.getElementById("httpBase"),
   wsUrl: document.getElementById("wsUrl"),
   appVersion: document.getElementById("appVersion"),
+  bridgeBase: document.getElementById("bridgeBase"),
+  runtimeModel: document.getElementById("runtimeModel"),
   detectResourcesBtn: document.getElementById("detectResourcesBtn"),
   resourceLlamaState: document.getElementById("resourceLlamaState"),
   resourceGgufState: document.getElementById("resourceGgufState"),
   resourceAsrState: document.getElementById("resourceAsrState"),
   resourceTtsState: document.getElementById("resourceTtsState"),
   resourceHint: document.getElementById("resourceHint"),
+  sleepStateBadge: document.getElementById("sleepStateBadge"),
+  wakeWordHint: document.getElementById("wakeWordHint"),
+  sleepWakeBtn: document.getElementById("sleepWakeBtn"),
+  sleepWakeLabel: document.getElementById("sleepWakeLabel"),
   eventLog: document.getElementById("eventLog"),
   clearLogBtn: document.getElementById("clearLogBtn"),
   logFilterButtons: [...document.querySelectorAll("[data-log-filter]")],
@@ -46,6 +52,7 @@ const els = {
   llmApiModel: document.getElementById("llmApiModel"),
   applyLlmBtn: document.getElementById("applyLlmBtn"),
   llmStatus: document.getElementById("llmStatus"),
+  llmRuntimeHint: document.getElementById("llmRuntimeHint"),
   ttsModelVersion: document.getElementById("ttsModelVersion"),
   ttsLoraSelect: document.getElementById("ttsLoraSelect"),
   refreshLoraBtn: document.getElementById("refreshLoraBtn"),
@@ -57,6 +64,8 @@ const els = {
   ttsSeed: document.getElementById("ttsSeed"),
   applyTtsBtn: document.getElementById("applyTtsBtn"),
   ttsStatus: document.getElementById("ttsStatus"),
+  ttsRuntimeTitle: document.getElementById("ttsRuntimeTitle"),
+  ttsRuntimeHint: document.getElementById("ttsRuntimeHint"),
   assetsRootPath: document.getElementById("assetsRootPath"),
   browseAssetsRootBtn: document.getElementById("browseAssetsRootBtn"),
   resetAssetsRootBtn: document.getElementById("resetAssetsRootBtn"),
@@ -69,11 +78,12 @@ const els = {
   sendTextBtn: document.getElementById("sendTextBtn")
 };
 
-const DEFAULT_TEXT_PLACEHOLDER = "Type a message...";
+const DEFAULT_TEXT_PLACEHOLDER = "输入消息，或直接说话…";
 const OFFLINE_TEXT_PLACEHOLDER = "请先启动服务";
 const TEXT_STARTUP_PLACEHOLDER_FRAMES = ["正在启动", "正在启动.", "正在启动..", "正在启动..."];
 const PERSISTENT_SESSION_STORAGE_KEY = "jarvis.realtime.session-id";
 const REALTIME_CAPTURE_SAMPLE_RATE = 16000;
+const MAX_VISIBLE_CONVERSATION_MESSAGES = 120;
 const VISUAL_OVERRIDE_PREEMPT_MODES = new Set([
   "listening", "receiving", "dictating", "speaking", "waking", "sleeping", "stopping", "error"
 ]);
@@ -102,6 +112,7 @@ const state = {
   playbackSources: new Set(),
   assistantTurnCompleted: false,
   phase: "idle",
+  sleeping: false,
   speechActive: false,
   serviceBusy: false,
   sessionMode: "idle",
@@ -125,7 +136,12 @@ const state = {
     wsUrl: "",
     bridgeUrl: "",
     asrMode: "cloud",
-    ttsMode: "cloud"
+    ttsMode: "cloud",
+    bridgeManaged: false,
+    llmMode: "local",
+    llmModel: "",
+    wakeWordPhrase: "小爱同学",
+    assistantName: "实时语音助手"
   },
   llm: {
     mode: "api",
@@ -209,8 +225,8 @@ function getReadyOrbMode() {
 
 function getReadyOrbMessage() {
   return isVoiceSessionActive()
-    ? "Realtime channel connected. Microphone is streaming."
-    : "Realtime channel connected. Text input is ready.";
+    ? "实时通道已连接，麦克风正在守候。"
+    : "实时通道已连接，可以输入文字。";
 }
 
 function settleAssistantVisualAfterPlayback() {
@@ -218,7 +234,7 @@ function settleAssistantVisualAfterPlayback() {
     return;
   }
   setConversationStage("assistant", "Done", "done");
-  setOrbMode(getReadyOrbMode(), "Playback completed. Ready for the next user utterance.");
+  setOrbMode(getReadyOrbMode(), "播报完成，等你继续说。 ");
 }
 
 function clearPendingTextRetry() {
@@ -281,12 +297,12 @@ function updateTextComposerState() {
   els.sendTextBtn.setAttribute(
     "aria-label",
     isLocked
-      ? "Text input is unavailable until the voice session is ready"
+      ? "实时会话就绪后才能输入文字"
       : state.textInterruptPending
-        ? "Queue text message while interrupting the current turn"
+        ? "打断当前回合后发送文字"
         : state.pendingTextRequest
-          ? "Queue text message"
-          : "Send text message"
+          ? "文字已排队"
+          : "发送文字消息"
   );
   renderTextComposerPlaceholder();
 }
@@ -370,7 +386,7 @@ function flushPendingTextRequest(reason = "direct") {
   }
 
   setConversationStage("user", "Done", "done");
-  setOrbMode("sending", "Text input sent. Waiting for the assistant.");
+  setOrbMode("sending", "文字已发送，等我回应。");
   appendLog("text.input.sent", {
     reason,
     attempt: pending.attempts,
@@ -412,7 +428,7 @@ function retryPendingTextAfterBusyError(message) {
     return false;
   }
   pending.dispatched = false;
-  setOrbMode("live", "The current turn is finishing. Queued text will send next.");
+  setOrbMode("live", "当前回合即将结束，排队的文字会接着发送。");
   schedulePendingTextFlush("backend.busy", 180);
   return true;
 }
@@ -452,7 +468,7 @@ function handleTextComposerSubmit(event) {
     updateTextComposerState();
     stopPlaybackQueue();
     if (sendRealtimeJson({ type: "interrupt", request_id: `interrupt-${Date.now()}` })) {
-      setOrbMode("live", "Interrupting the current turn before sending the queued text.");
+      setOrbMode("live", "正在打断当前回合，然后发送排队的文字。");
       appendLog("text.input.interrupt_requested", {
         length: text.length
       });
@@ -487,7 +503,7 @@ function removeConversationMessage(messageId) {
 }
 
 function trimConversationMessages() {
-  while (state.conversationMessages.length > 6) {
+  while (state.conversationMessages.length > MAX_VISIBLE_CONVERSATION_MESSAGES) {
     const removed = state.conversationMessages.shift();
     if (removed.id === state.currentUserMessageId) {
       state.currentUserMessageId = null;
@@ -507,7 +523,14 @@ function renderConversation() {
 
     const bubble = document.createElement("div");
     bubble.className = `message__bubble transcript transcript--${message.role}`;
-    bubble.textContent = message.text || "";
+    const stagePlaceholder = {
+      ASR: "正在识别…",
+      LLM: "正在生成回应…",
+      Streaming: "正在输出…",
+      Speaking: "正在播报…",
+      Queued: "已排队，等待当前回合结束…"
+    }[message.stageText] || "";
+    bubble.textContent = message.text || stagePlaceholder;
 
     article.appendChild(bubble);
     els.conversationScroll.appendChild(article);
@@ -548,10 +571,10 @@ function clearContext() {
 
   if (isVoiceSessionActive()) {
     setTurnPhase("listening");
-    setOrbMode("listening", "Conversation cleared. Ready for a new turn.");
+    setOrbMode("listening", "对话已清空，可以开始新的回合。");
   } else {
     setTurnPhase("idle");
-    setOrbMode(getReadyOrbMode(), "Conversation cleared. Ready for a new turn.");
+    setOrbMode(getReadyOrbMode(), "对话已清空，可以开始新的回合。");
   }
 
   appendLog("context.clear_requested", { sent_to_backend: contextCleared });
@@ -599,10 +622,13 @@ function setConversationStage(role, text, tone) {
     Idle: "空闲",
     Waiting: "等待",
     Done: "完成",
+    Listening: "聆听中",
     ASR: "识别中",
     LLM: "生成中",
     Speaking: "播报中",
     Interrupted: "已打断",
+    Queued: "排队中",
+    "Audio Error": "播报错误",
     Error: "错误",
     "Speech End": "语音结束",
     Streaming: "流式中"
@@ -667,6 +693,16 @@ function updateLlmApiDisplay() {
   els.llmApiBaseUrl.value = state.llm.api.baseUrl || "";
   els.llmApiKey.value = state.llm.api.apiKey || "";
   els.llmApiModel.value = state.llm.api.model || "";
+  const bridgeManaged = Boolean(state.backend.bridgeManaged || state.backend.bridgeUrl);
+  for (const input of [els.llmApiBaseUrl, els.llmApiKey, els.llmApiModel]) {
+    input.readOnly = bridgeManaged;
+    input.title = bridgeManaged ? "当前由 Agent bridge 管理" : "";
+  }
+  if (els.llmRuntimeHint) {
+    els.llmRuntimeHint.textContent = bridgeManaged
+      ? `当前由 Agent bridge 固定使用 ${state.backend.llmModel || "MiMo"}；下方值仅作本机备用配置。`
+      : "实时对话默认走云端 API；配置保存在本机。";
+  }
 }
 
 function setLlmMode(mode, { persist = false } = {}) {
@@ -680,12 +716,16 @@ function setLlmMode(mode, { persist = false } = {}) {
   els.llmModeApiBtn.setAttribute("aria-selected", String(isApi));
   els.llmLocalPanel.hidden = isApi;
   els.llmApiPanel.hidden = !isApi;
+  const bridgeManaged = Boolean(state.backend.bridgeManaged || state.backend.bridgeUrl);
+  els.llmModeApiBtn.disabled = false;
+  els.llmModeLocalBtn.disabled = bridgeManaged;
+  els.applyLlmBtn.disabled = bridgeManaged;
 
   if (isApi) {
     const { model } = state.llm.api;
-    els.llmStatus.textContent = model
-      ? `API 模式: ${model}`
-      : "请填写请求地址、API Key 和模型名。";
+    els.llmStatus.textContent = bridgeManaged
+      ? `桥接模式：${state.backend.llmModel || model || "MiMo"}（当前会话固定）`
+      : model ? `API 模式：${model}` : "请填写请求地址、API Key 和模型名。";
   } else {
     updateLlmModelDisplay();
   }
@@ -754,7 +794,7 @@ function renderResourceStatus() {
     if (!String(state.llm.api.baseUrl || "").trim()) missing.push("API 地址");
     if (!String(state.llm.api.model || "").trim()) missing.push("模型 ID");
   } else {
-    if (!status.llama.exists) missing.push("llama runtime");
+    if (!status.llama.exists) missing.push("本地运行时");
     if (!status.llm.exists) missing.push(status.llm.source === "assets.multiple" ? "GGUF 模型选择" : "GGUF");
   }
   if (!asrCloud && !status.asr.exists) missing.push("本地 ASR");
@@ -765,7 +805,7 @@ function renderResourceStatus() {
       const audio = [asrCloud ? "ASR 云端" : "ASR 本地", ttsCloud ? "TTS 云端" : "TTS 本地"].join("、");
       els.resourceHint.textContent = `当前使用 MiMo 云端 Agent；${audio}，本地模型无需安装。`;
     } else {
-      const ggufSource = status.llm.source === "assets.auto" ? "auto-selected GGUF" : "configured GGUF";
+      const ggufSource = status.llm.source === "assets.auto" ? "自动选择的 GGUF" : "已配置的 GGUF";
       els.resourceHint.textContent = `本地 Agent 已就绪，使用 ${ggufSource}。`;
     }
     return;
@@ -798,10 +838,11 @@ async function detectResources() {
 async function loadLlmConfig() {
   try {
     const config = await window.desktopApp.getLlmConfig();
-    state.llm.mode = config.mode === "api" ? "api" : "local";
-    state.llm.api.baseUrl = config.api?.baseUrl || "";
-    state.llm.api.apiKey = config.api?.apiKey || "";
-    state.llm.api.model = config.api?.model || "";
+    const bridgeManaged = Boolean(state.backend.bridgeManaged || state.backend.bridgeUrl);
+    state.llm.mode = bridgeManaged ? "api" : (config.mode === "api" ? "api" : "local");
+    state.llm.api.baseUrl = bridgeManaged ? state.backend.bridgeUrl : (config.api?.baseUrl || "");
+    state.llm.api.apiKey = bridgeManaged ? "" : (config.api?.apiKey || "");
+    state.llm.api.model = bridgeManaged ? (state.backend.llmModel || "mimo-v2.5") : (config.api?.model || "");
 
     const modelPath = config.modelPath || null;
     if (modelPath) {
@@ -818,6 +859,7 @@ async function loadLlmConfig() {
     updateLlmModelDisplay();
     updateLlmApiDisplay();
     setLlmMode(state.llm.mode);
+    updateLlmApiDisplay();
   } catch (error) {
     appendLog("llm.config.load_error", String(error));
   }
@@ -852,7 +894,7 @@ async function applyLlmConfig() {
   }
   const { modelPath } = state.llm;
   if (!modelPath) {
-    appendLog("llm.config.no_model", "Please select a model file first.");
+    appendLog("llm.config.no_model", "请先选择模型文件。");
     els.llmStatus.textContent = "请先选择一个 GGUF 模型文件。";
     return;
   }
@@ -863,7 +905,7 @@ async function applyLlmConfig() {
       void detectResources();
       els.llmStatus.textContent = `配置已保存: ${state.llm.modelName}${state.llm.modelSize ? ` (${state.llm.modelSize})` : ""}。重新启动会话后生效。`;
     } else {
-      appendLog("llm.config.save_failed", "Failed to save LLM configuration.");
+      appendLog("llm.config.save_failed", "模型配置保存失败。");
     }
   } catch (error) {
     appendLog("llm.config.error", String(error));
@@ -871,17 +913,21 @@ async function applyLlmConfig() {
 }
 
 async function applyLlmApiConfig() {
+  if (state.backend.bridgeManaged || state.backend.bridgeUrl) {
+    els.llmStatus.textContent = `当前由 Agent bridge 固定使用 ${state.backend.llmModel || "MiMo"}，本机表单不会覆盖正在运行的会话。`;
+    return;
+  }
   const baseUrl = els.llmApiBaseUrl.value.trim();
   const apiKey = els.llmApiKey.value.trim();
   const model = els.llmApiModel.value.trim();
 
   if (!baseUrl) {
-    appendLog("llm.config.no_base_url", "Please enter an API base URL.");
+    appendLog("llm.config.no_base_url", "请填写 API 请求地址。");
     els.llmStatus.textContent = "请填写请求地址。";
     return;
   }
   if (!model) {
-    appendLog("llm.config.no_api_model", "Please enter a model name.");
+    appendLog("llm.config.no_api_model", "请填写模型 ID。");
     els.llmStatus.textContent = "请填写模型名。";
     return;
   }
@@ -901,7 +947,7 @@ async function applyLlmApiConfig() {
       renderResourceStatus();
       els.llmStatus.textContent = `API 配置已保存: ${model} @ ${baseUrl}。重新启动会话后生效。`;
     } else {
-      appendLog("llm.config.save_failed", "Failed to save LLM configuration.");
+      appendLog("llm.config.save_failed", "模型配置保存失败。");
     }
   } catch (error) {
     appendLog("llm.config.error", String(error));
@@ -1084,15 +1130,22 @@ async function saveTtsConfigToStorage() {
 function updateTtsStatus() {
   const options = state.ttsOptions;
   const voice = options.lora_selection || "茉莉（默认）";
-  const seed = Number(options.seed) >= 0 ? options.seed : "random";
+  const seed = Number(options.seed) >= 0 ? options.seed : "随机";
   const typedReferencePath = String(els.promptAudioPath.value || "").trim();
   const typedReferenceText = String(els.promptText.value || "").trim();
   const referenceStatus = options.prompt_audio_path
-    ? "reference on"
+    ? "参考音频已启用"
     : typedReferencePath && !typedReferenceText
-      ? "reference ignored: text required"
+      ? "参考音频未启用：还需要文本"
       : "默认音色";
-  els.ttsStatus.textContent = `音色：${voice}。${referenceStatus}。CFG ${options.cfg_value}，${options.inference_timesteps} steps，seed ${seed}。`;
+  els.ttsStatus.textContent = `音色：${voice} · ${referenceStatus} · CFG ${options.cfg_value} · ${options.inference_timesteps} 步 · 随机种子 ${seed}`;
+  if (els.ttsRuntimeTitle) {
+    const cloud = String(state.backend.ttsMode || "cloud").toLowerCase() === "cloud";
+    els.ttsRuntimeTitle.textContent = cloud ? "云端 TTS · 当前使用" : "本地 TTS · 当前使用";
+    els.ttsRuntimeHint.textContent = cloud
+      ? "当前回合由 MiMo 云端语音流式合成；下方本地配置不会抢占语音链路。"
+      : "当前回合使用本地语音模型；下方参数会在下一次回合生效。";
+  }
 }
 
 async function normalizeTtsReferencePath() {
@@ -1116,7 +1169,7 @@ async function normalizeTtsReferencePath() {
   updateTtsStatus();
   await saveTtsConfigToStorage();
   appendLog("tts.reference.cleared_missing", { path: promptAudioPath });
-  els.ttsStatus.textContent = "Reference audio was cleared because the file no longer exists.";
+  els.ttsStatus.textContent = "参考音频文件已不存在，已清除该配置。";
   return true;
 }
 
@@ -1229,6 +1282,8 @@ function enhanceNativeSelect(select) {
   const sync = () => {
     const selected = select.options[select.selectedIndex];
     label.textContent = selected?.textContent || "请选择";
+    trigger.disabled = Boolean(select.disabled);
+    trigger.setAttribute("aria-disabled", String(select.disabled));
     menu.replaceChildren();
     for (const option of select.options) {
       const item = document.createElement("button");
@@ -1298,6 +1353,24 @@ function renderExtensionCatalog(payload) {
     return;
   }
   els.extensionCatalog.replaceChildren();
+  const toolLabels = {
+    set_tts_voice: "切换音色",
+    set_assistant_standby: "待机 / 唤醒",
+    show_assistant_expression: "角色状态",
+    delegate_task: "后台任务"
+  };
+  const musicActionLabels = {
+    search: "搜索歌曲",
+    recommend: "每日推荐",
+    play: "播放",
+    pause: "暂停",
+    resume: "继续",
+    next: "下一首",
+    prev: "上一首",
+    stop: "停止",
+    state: "读取状态",
+    volume: "调节音量"
+  };
   for (const extension of extensions) {
     const card = document.createElement("article");
     card.className = "extension-card";
@@ -1308,23 +1381,31 @@ function renderExtensionCatalog(payload) {
       : extension.status || "已加载";
     const statusTone = isMusic
       ? auth.authenticated ? "ok" : "warn"
-      : ["已配置", "已加载"].includes(extension.status) ? "ok" : "warn";
+      : ["已配置", "已加载", "可用"].includes(extension.status) ? "ok" : "warn";
     const actionText = isMusic
       ? (auth.authenticated ? "网易云音乐 CLI 已就绪，可控制本机播放器。" : "播放需要一次官方 CLI 登录；Jarvis 不会自动弹出重复登录流程。")
       : (extension.description || "由 Agent bridge 管理的外部能力。");
+    const capabilityHtml = (extension.tools || []).length
+      ? `<div class="extension-card__capabilities"><span class="capability-label">已注册能力</span><div class="capability-chips">${(extension.tools || []).map((tool) => `<span class="capability-chip">${escapeHtml(toolLabels[tool] || tool)}</span>`).join("")}</div></div>`
+      : "";
     card.innerHTML = `
       <div class="extension-card__header">
         <div class="extension-card__identity">
           <span class="extension-card__icon material-symbols-rounded" aria-hidden="true">${isMusic ? "music_note" : "extension"}</span>
-          <div><h3>${escapeHtml(extension.label || extension.id)}</h3><p>${escapeHtml(extension.package || extension.id)}</p></div>
+          <div><h3>${escapeHtml(extension.label || extension.id)}</h3><p>${isMusic ? "官方 ncm-cli 外部扩展" : "Agent bridge 外部扩展"}</p></div>
         </div>
         <span class="extension-badge extension-badge--${statusTone}">${escapeHtml(statusText)}</span>
       </div>
       <p class="extension-card__description">${escapeHtml(actionText)}</p>
-      ${!isMusic ? `<div class="extension-card__capabilities">工具：${escapeHtml((extension.tools || []).join("、") || "无可见工具")}</div>` : ""}
+      ${!isMusic ? capabilityHtml : ""}
       ${isMusic ? `
         <div class="music-state" id="musicState">${escapeHtml(extension.player?.summary || "播放器状态未读取")}</div>
-        <div class="extension-card__capabilities">可用：${escapeHtml((extension.availableActions || []).join("、") || "暂无可验证命令")}</div>
+        <div class="extension-card__capabilities"><span class="capability-label">已验证能力</span><div class="capability-chips">${(extension.availableActions || []).map((action) => `<span class="capability-chip">${escapeHtml(musicActionLabels[action] || action)}</span>`).join("") || "<span class=\"capability-chip capability-chip--muted\">当前 CLI 未暴露</span>"}</div></div>
+        <div class="music-auth-status ${auth.authenticated ? "music-auth-status--ok" : "music-auth-status--warn"}">
+          <span class="material-symbols-rounded" aria-hidden="true">${auth.authenticated ? "verified_user" : "login"}</span>
+          <span>${escapeHtml(auth.authenticated ? (auth.message || "登录态有效") : `${auth.message || "官方登录态未验证"}；播放控制已锁定`)}</span>
+          ${auth.authenticated ? "" : '<button type="button" class="text-btn" data-start-netease-login>打开官方登录终端</button><button type="button" class="text-btn" data-copy-netease-login>复制登录命令</button>'}
+        </div>
         <label class="music-volume" for="musicVolume">
           <span class="material-symbols-rounded" aria-hidden="true">volume_up</span>
           <input id="musicVolume" data-music-volume type="range" min="0" max="100" step="1" value="${Number.isFinite(Number(extension.player?.volume)) ? Number(extension.player.volume) : 70}" aria-label="网易云音量">
@@ -1342,13 +1423,47 @@ function renderExtensionCatalog(payload) {
     `;
     if (isMusic) {
       const actions = new Set(extension.availableActions || []);
+      const authenticated = Boolean(auth.authenticated);
       card.querySelectorAll("[data-music-action]").forEach((button) => {
         const action = button.dataset.musicAction;
         const command = action === "previous" ? "prev" : action;
-        button.disabled = !actions.has(command);
+        const canReadState = action === "state";
+        button.disabled = (!canReadState && !authenticated) || !actions.has(command);
+        if (!authenticated && !canReadState) button.title = "请先完成一次官方 CLI 登录";
       });
+      const volume = card.querySelector("[data-music-volume]");
+      if (volume) {
+        volume.disabled = !authenticated || !actions.has("volume");
+        if (volume.disabled) volume.title = "请先完成一次官方 CLI 登录";
+      }
     }
     els.extensionCatalog.appendChild(card);
+  }
+}
+
+async function copyNeteaseLoginCommand(button) {
+  const command = "npx @music163/ncm-cli login";
+  try {
+    await navigator.clipboard.writeText(command);
+    button.textContent = "已复制，登录一次即可";
+    appendLog("extensions.netease.login_command_copied", { command });
+  } catch (error) {
+    appendLog("extensions.netease.login_command_copy_error", String(error));
+    button.textContent = command;
+  }
+}
+
+async function startNeteaseLogin(button) {
+  try {
+    const response = await extensionFetch("/v1/extensions/netease-music/login", { method: "POST" });
+    const payload = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(payload?.error?.message || `HTTP ${response.status}`);
+    button.textContent = "登录终端已打开";
+    appendLog("extensions.netease.login_started");
+    window.setTimeout(() => void loadExtensionCatalog(), 1_000);
+  } catch (error) {
+    appendLog("extensions.netease.login_start_error", String(error));
+    button.textContent = "打开失败，请复制命令";
   }
 }
 
@@ -1415,7 +1530,10 @@ function setBackendState(text, tone) {
     "Models Warmed": "模型已预热",
     "Warmup Failed": "预热失败"
   };
-  els.backendState.textContent = labels[text] || text;
+  const serviceStarting = /^(.+) Starting$/.exec(String(text));
+  const displayText = labels[text]
+    || (serviceStarting ? `${serviceStarting[1] === "realtime" ? "实时服务" : serviceStarting[1]} 启动中` : text);
+  els.backendState.textContent = displayText;
   els.backendState.className = "status-pill";
   if (tone) {
     els.backendState.classList.add(`status-pill--${tone}`);
@@ -1441,6 +1559,38 @@ function renderOrbMode(mode, caption, effect) {
     els.orb.classList.add(`orb--${mode}`);
   }
   els.orbCaption.textContent = caption;
+}
+
+function renderStandbyState(sleeping, phrase = state.backend.wakeWordPhrase || "小爱同学") {
+  state.sleeping = Boolean(sleeping);
+  if (els.sleepStateBadge) {
+    setResourceBadge(els.sleepStateBadge, state.sleeping ? "warn" : "ok", state.sleeping ? "待机中" : "守候中");
+  }
+  if (els.wakeWordHint) {
+    els.wakeWordHint.textContent = state.sleeping
+      ? `麦克风保持低功耗守候；说“${phrase}”唤醒。`
+      : `唤醒词：${phrase} · 可在语音会话中直接进入待机。`;
+  }
+  if (els.sleepWakeLabel) els.sleepWakeLabel.textContent = state.sleeping ? "恢复守候" : "进入待机";
+  if (els.sleepWakeBtn) {
+    els.sleepWakeBtn.disabled = !isRealtimeSocketOpen() || state.serviceBusy;
+    const icon = els.sleepWakeBtn.querySelector(".material-symbols-rounded");
+    if (icon) icon.textContent = state.sleeping ? "waking_up" : "bedtime";
+  }
+}
+
+async function toggleStandby() {
+  if (!window.desktopApp.setVoiceSleeping || !isRealtimeSocketOpen()) return;
+  const nextSleeping = !state.sleeping;
+  els.sleepWakeBtn.disabled = true;
+  try {
+    const result = await window.desktopApp.setVoiceSleeping(nextSleeping);
+    renderStandbyState(Boolean(result.sleeping), result.wake_word_phrase);
+    appendLog("assistant.sleep_state", { sleeping: Boolean(result.sleeping), wake_word_phrase: result.wake_word_phrase });
+  } catch (error) {
+    appendLog("assistant.sleep_state_error", String(error));
+    renderStandbyState(state.sleeping);
+  }
 }
 
 function clearVisualOverride() {
@@ -1612,7 +1762,13 @@ function logTypeLabel(type) {
     "services.stopped": "服务已停止",
     "extensions.status_error": "扩展状态失败",
     "extensions.netease.control": "音乐控制",
-    "extensions.netease.control_error": "音乐控制失败"
+    "extensions.netease.control_error": "音乐控制失败",
+    "extensions.netease.login_started": "网易云官方登录已启动",
+    "extensions.netease.login_start_error": "网易云官方登录启动失败",
+    "extensions.netease.login_command_copied": "网易云登录命令已复制",
+    "extensions.netease.login_command_copy_error": "网易云登录命令复制失败",
+    "assistant.sleep_state": "待机状态已更新",
+    "assistant.sleep_state_error": "待机状态切换失败"
   };
   return labels[type] || String(type || "事件").replace(/[._-]+/g, " ");
 }
@@ -1720,6 +1876,7 @@ function setConnected(connected) {
   els.connectBtn.disabled = voiceConnected || state.serviceBusy;
   els.disconnectBtn.disabled = (!connected && !state.serviceBusy) || state.serviceBusy;
   els.clearContextBtn.disabled = !connected || state.serviceBusy;
+  renderStandbyState(state.sleeping);
   updateTextComposerState();
 }
 
@@ -1731,6 +1888,11 @@ function applyBackendConfig(backendConfig) {
   };
   els.httpBase.textContent = state.backend.httpBase || "未配置";
   els.wsUrl.textContent = state.backend.wsUrl || "未配置";
+  if (els.bridgeBase) els.bridgeBase.textContent = state.backend.bridgeUrl || "未连接";
+  if (els.runtimeModel) els.runtimeModel.textContent = state.backend.llmModel || "未配置";
+  updateLlmApiDisplay();
+  updateTtsStatus();
+  renderStandbyState(state.sleeping);
 }
 
 function setServiceBusy(busy) {
@@ -1745,7 +1907,7 @@ async function enableVoiceInput() {
 
   setServiceBusy(true);
   setBackendState("Preparing Audio", "warn");
-  setOrbMode("", "Requesting microphone access...");
+  setOrbMode("", "正在请求麦克风权限…");
 
   try {
     await ensureMicrophone();
@@ -1754,15 +1916,15 @@ async function enableVoiceInput() {
     setBackendState("WebSocket Live", "live");
     if (!hasActiveTurn()) {
       setTurnPhase("listening");
-      setOrbMode("live", "Microphone is ready. Waiting for speech.");
+      setOrbMode("live", "麦克风已就绪，等待你说话。");
     } else {
-      setOrbMode("live", "Microphone is ready. Voice interruption is available.");
+      setOrbMode("live", "麦克风已就绪，可以随时打断播报。");
     }
     return true;
   } catch (error) {
     appendLog("mic.error", String(error));
     setBackendState("Microphone Error", "warn");
-    setOrbMode("", "Microphone access failed.");
+    setOrbMode("", "麦克风权限获取失败。");
     return false;
   } finally {
     setServiceBusy(false);
@@ -1977,21 +2139,21 @@ async function bootstrap() {
         setBackendState(`${event.service} Starting`, "warn");
       } else if (event.type === "warmup.begin" && state.serviceBusy) {
         setBackendState("Warming Models", "warn");
-        setOrbMode("", "ASR and TTS warm-up are running before the first turn.");
+        setOrbMode("", "正在预热语音识别和合成，完成后即可开始。");
       } else if (event.type === "warmup.completed" && state.serviceBusy) {
         const totalMs = Number(event.total_ms);
         const asrMs = Number(event.asr_inference_ms);
         const ttsMs = Number(event.tts_inference_ms);
-        const totalSummary = Number.isFinite(totalMs) ? `${Math.round(totalMs)} ms` : "completed";
+        const totalSummary = Number.isFinite(totalMs) ? `${Math.round(totalMs)} 毫秒` : "已完成";
         const detailSummary = [
           Number.isFinite(asrMs) ? `ASR ${Math.round(asrMs)} ms` : "",
           Number.isFinite(ttsMs) ? `TTS ${Math.round(ttsMs)} ms` : "",
         ].filter(Boolean).join(", ");
         setBackendState("Models Warmed", "ok");
-        setOrbMode("live", `${detailSummary ? `${detailSummary}. ` : ""}Warm-up ${totalSummary}. Opening microphone next.`);
+        setOrbMode("live", `${detailSummary ? `${detailSummary}。` : ""}语音预热${totalSummary}，正在打开麦克风。`);
       } else if (event.type === "warmup.error" && state.serviceBusy) {
         setBackendState("Warmup Failed", "warn");
-        setOrbMode("", event.message || "ASR/TTS warm-up failed.");
+        setOrbMode("", event.message || "语音识别或合成预热失败。");
       }
     });
   }
@@ -2002,10 +2164,13 @@ async function bootstrap() {
   await loadTtsConfigFromStorage();
   enhanceNativeSelect(els.ttsModelVersion);
   enhanceNativeSelect(els.ttsLoraSelect);
-  await loadExtensionCatalog();
+  // Extension diagnostics are deliberately best-effort. They must never gate
+  // microphone access or the first realtime turn.
+  void loadExtensionCatalog();
   setTextComposerLoading(false);
   updateTextComposerState();
   setConnected(false);
+  renderStandbyState(false);
 }
 
 async function pingBackend() {
@@ -2015,7 +2180,7 @@ async function pingBackend() {
   }
 
   setBackendState("Checking Backend", "warn");
-  setOrbMode("", "Pinging Python backend...");
+  setOrbMode("", "正在检查语音服务…");
 
   try {
     const res = await fetch(`${state.backend.httpBase}/health`);
@@ -2025,12 +2190,12 @@ async function pingBackend() {
     const data = await res.json();
     appendLog("health.ok", data);
     setBackendState("Backend Reachable", "ok");
-    setOrbMode("live", "Backend is reachable. Realtime WebSocket can be opened next.");
+    setOrbMode("live", "语音服务可用，可以打开实时通道。");
     void refreshLoraCatalog().catch((error) => appendLog("tts.lora.catalog_error", String(error)));
   } catch (error) {
     appendLog("health.error", String(error));
     setBackendState("Backend Offline", "warn");
-    setOrbMode("", "Health check failed. Start the Python backend first.");
+    setOrbMode("", "服务检查失败，请先启动语音服务。");
   }
 }
 
@@ -2052,18 +2217,20 @@ function handleRealtimeMessage(message) {
       }
       break;
     case "assistant.sleep_state":
+      renderStandbyState(Boolean(message.sleeping), message.wake_word_phrase);
       if (message.sleeping) {
-        setOrbMode("sleeping", `Jarvis is sleeping. Say ${message.wake_word_phrase || "the wake phrase"} to wake it.`);
+        setOrbMode("sleeping", `已进入待机，说“${message.wake_word_phrase || "小爱同学"}”唤醒。`);
       }
       break;
     case "assistant.awake":
+      renderStandbyState(false, message.wake_word_phrase);
       stopPlaybackQueue();
       setTurnPhase("listening");
-      setOrbMode("waking", "Jarvis is awake. Listening for your request.");
+      setOrbMode("waking", "已唤醒，正在听你说话。");
       break;
     case "server.ready":
       setBackendState("WebSocket Live", "live");
-      setOrbMode("live", "Realtime transport connected.");
+      setOrbMode("live", "实时通道已连接。");
       break;
     case "vad":
       if (message.speaking) {
@@ -2072,26 +2239,26 @@ function handleRealtimeMessage(message) {
           stopPlaybackQueue();
           setTurnPhase("listening");
           setConversationStage("assistant", "Interrupted", "warn");
-          setOrbMode("listening", "User speech interrupted the assistant.");
+          setOrbMode("listening", "检测到你说话，已打断当前播报。");
         }
         if (state.phase === "idle" || state.phase === "completed" || state.phase === "listening") {
           setTurnPhase("listening");
         }
-        setOrbMode("listening", "User speech detected.");
+        setOrbMode("listening", "检测到你正在说话。");
       } else if (state.speechActive && state.phase === "listening") {
         state.speechActive = false;
         setTurnPhase("speech-ended");
-        setOrbMode("receiving", "Speech ended. Waiting for ASR.");
+        setOrbMode("receiving", "语音结束，正在识别内容。");
       } else if (state.phase === "idle" || state.phase === "completed" || state.phase === "listening") {
-        setOrbMode("live", "Waiting for the next speech segment.");
+        setOrbMode("live", "等待下一段语音。");
       }
       break;
     case "asr.started":
       state.speechActive = false;
       state.currentAssistantMessageId = null;
-      beginConversationMessage("user", "Transcribing...", "ASR", "active");
+      beginConversationMessage("user", "正在识别…", "ASR", "active");
       setTurnPhase("asr");
-      setOrbMode("dictating", "Speech segment captured. ASR is transcribing.");
+      setOrbMode("dictating", "语音已捕获，正在转录。");
       break;
     case "visual.state":
       projectVisualState(message);
@@ -2110,24 +2277,24 @@ function handleRealtimeMessage(message) {
         beginConversationMessage("assistant", "", "LLM", "active");
       }
       setTurnPhase("llm");
-      setOrbMode("thinking", "LLM is thinking...");
+      setOrbMode("thinking", "正在生成回应…");
       break;
     case "assistant.delta":
       appendConversationText("assistant", message.text);
       if (state.playbackSources.size === 0) {
-        setOrbMode("working", "The assistant is composing the response.");
+        setOrbMode("working", "正在组织回应。");
       }
       break;
     case "text":
       appendConversationText("assistant", message.content);
       if (state.playbackSources.size === 0) {
-        setOrbMode("working", "The assistant is composing the response.");
+        setOrbMode("working", "正在组织回应。");
       }
       break;
     case "assistant.audio.start":
       void ensurePlaybackContext();
       setConversationStage("assistant", "Speaking", "active");
-      setOrbMode("speaking", "TTS streaming has started.");
+      setOrbMode("speaking", "语音播报已开始。");
       break;
     case "assistant.audio.chunk":
       void playPcmF32Chunk(message.data, message.sample_rate).catch((error) => {
@@ -2140,7 +2307,7 @@ function handleRealtimeMessage(message) {
       } else {
         // This completes one streamed TTS segment, not audible playback of the
         // whole turn. Scheduled Web Audio sources still own speaking state.
-        setOrbMode("speaking", "TTS audio is playing.");
+        setOrbMode("speaking", "正在播放语音。");
       }
       setConversationStage(
         "assistant",
@@ -2150,7 +2317,7 @@ function handleRealtimeMessage(message) {
       break;
     case "assistant.audio.error":
       setConversationStage("assistant", "Audio Error", "warn");
-      setOrbMode("error", "TTS failed while generating audio.");
+      setOrbMode("error", "语音合成失败。");
       break;
     case "tts.configured":
       appendLog("tts.configured", message);
@@ -2169,22 +2336,22 @@ function handleRealtimeMessage(message) {
         stopPlaybackQueue();
         setTurnPhase(getReadyTurnPhase());
         setConversationStage("assistant", "Interrupted", "warn");
-        setOrbMode(getReadyOrbMode(), "Assistant interrupted. Ready for the queued turn.");
+        setOrbMode(getReadyOrbMode(), "已打断，可以继续下一回合。");
         schedulePendingTextFlush("assistant.completed.interrupted", 80);
       } else {
         const assistantMessage = getCurrentConversationMessage("assistant");
         if (message.text && (!assistantMessage || !(assistantMessage.text || "").trim())) {
           setConversationText("assistant", message.text, "Done", "done");
         } else if (assistantMessage && !(assistantMessage.text || "").trim()) {
-          setConversationText("assistant", "LLM returned no speakable text.", "Error", "warn");
+          setConversationText("assistant", "模型没有返回可播报文本。", "Error", "warn");
           setBackendState("LLM Empty", "warn");
-          setOrbMode("error", "LLM completed without text. Check whether thinking mode is disabled.");
+          setOrbMode("error", "模型没有返回可播报文本，请检查模型配置。");
           break;
         }
         setTurnPhase("completed");
         if (state.playbackSources.size > 0) {
           setConversationStage("assistant", "Speaking", "active");
-          setOrbMode("speaking", "The response is complete. Finishing queued audio playback.");
+          setOrbMode("speaking", "文本已完成，正在播完剩余语音。");
         } else {
           settleAssistantVisualAfterPlayback();
         }
@@ -2193,21 +2360,21 @@ function handleRealtimeMessage(message) {
       break;
     case "assistant.error":
       setTurnPhase(getReadyTurnPhase());
-      setConversationText("assistant", `LLM error: ${message.message || "unknown error"}`, "Error", "warn");
+      setConversationText("assistant", `模型错误：${message.message || "未知错误"}`, "Error", "warn");
       setBackendState("LLM Error", "warn");
       setOrbMode(
         "error",
         state.llm.mode === "api"
-          ? "LLM request failed. Check the remote API base URL, key, and model name."
-          : "LLM request failed. Check the local LLM server."
+          ? "模型请求失败，请检查云端接口地址、密钥和模型 ID。"
+          : "模型请求失败，请检查本地模型服务。"
       );
       schedulePendingTextFlush("assistant.error", 120);
       break;
     case "asr.error":
       setTurnPhase(getReadyTurnPhase());
-      setConversationText("user", `ASR error: ${message.message || "unknown error"}`, "Error", "warn");
+      setConversationText("user", `识别错误：${message.message || "未知错误"}`, "Error", "warn");
       setBackendState("ASR Error", "warn");
-      setOrbMode("error", "ASR failed while processing the speech segment.");
+      setOrbMode("error", "语音识别失败。");
       schedulePendingTextFlush("asr.error", 120);
       break;
     case "interrupt.ack":
@@ -2216,10 +2383,10 @@ function handleRealtimeMessage(message) {
         stopPlaybackQueue();
         setTurnPhase(getReadyTurnPhase());
         setConversationStage("assistant", "Interrupted", "warn");
-        setOrbMode(getReadyOrbMode(), "Interrupt acknowledged. Preparing the queued turn.");
+        setOrbMode(getReadyOrbMode(), "打断已确认，准备下一回合。");
         schedulePendingTextFlush("interrupt.ack", 180);
       } else {
-        setOrbMode("live", "Interrupt acknowledged.");
+        setOrbMode("live", "打断已确认。");
         schedulePendingTextFlush("interrupt.ack.noop", 0);
       }
       updateTextComposerState();
@@ -2234,13 +2401,13 @@ function handleRealtimeMessage(message) {
           phase: state.phase,
           speechActive: state.speechActive
         });
-        setOrbMode("listening", "The interrupted turn is still winding down. Waiting for the new voice turn.");
+        setOrbMode("listening", "上一回合正在收尾，等待新的语音回合。");
         break;
       }
       setTurnPhase(getReadyTurnPhase());
-      setConversationText("assistant", `Backend error: ${message.message || "unknown error"}`, "Error", "warn");
+      setConversationText("assistant", `语音服务错误：${message.message || "未知错误"}`, "Error", "warn");
       setBackendState("Backend Error", "warn");
-      setOrbMode("error", "The backend reported an error.");
+      setOrbMode("error", "语音服务返回错误。");
       break;
     default:
       break;
@@ -2271,7 +2438,7 @@ async function connectRealtime(options = {}) {
   } catch (error) {
     appendLog("audio.context_error", String(error));
     setBackendState("Audio Output Error", "warn");
-    setOrbMode("error", "Failed to initialize speaker playback.");
+    setOrbMode("error", "扬声器初始化失败。");
     setTextComposerLoading(false);
     restorePendingTextDraft();
     return false;
@@ -2282,8 +2449,8 @@ async function connectRealtime(options = {}) {
   setOrbMode(
     "loading",
     state.llm.mode === "api"
-      ? "Starting realtime backend with remote LLM API..."
-      : "Starting llama-server and realtime backend..."
+      ? "正在启动云端模型实时服务…"
+      : "正在启动本地模型和实时服务…"
   );
 
   try {
@@ -2298,7 +2465,7 @@ async function connectRealtime(options = {}) {
   } catch (error) {
     appendLog("services.start_error", String(error));
     setBackendState("Service Start Failed", "warn");
-    setOrbMode("error", "Failed to start local services. Check the service log.");
+    setOrbMode("error", "语音服务启动失败，请查看运行日志。");
     setServiceBusy(false);
     setTextComposerLoading(false);
     restorePendingTextDraft();
@@ -2307,14 +2474,14 @@ async function connectRealtime(options = {}) {
 
   if (withMicrophone) {
     setBackendState("Preparing Audio", "warn");
-    setOrbMode("", "Services are ready. Requesting microphone access...");
+    setOrbMode("", "服务已就绪，正在请求麦克风权限…");
 
     try {
       await ensureMicrophone();
     } catch (error) {
       appendLog("mic.error", String(error));
       setBackendState("Microphone Error", "warn");
-      setOrbMode("error", "Microphone access failed.");
+      setOrbMode("error", "麦克风权限获取失败。");
       if (window.desktopApp.stopVoiceServices) {
         await window.desktopApp.stopVoiceServices().catch((stopError) => appendLog("services.stop_error", String(stopError)));
       }
@@ -2326,7 +2493,7 @@ async function connectRealtime(options = {}) {
   }
 
   setBackendState("Opening WebSocket", "warn");
-  setOrbMode("", withMicrophone ? "Microphone is ready. Opening realtime connection..." : "Services are ready. Opening realtime text session...");
+  setOrbMode("", withMicrophone ? "麦克风已就绪，正在打开实时通道…" : "服务已就绪，正在打开文字会话…");
 
   const ws = new WebSocket(state.backend.wsUrl);
   state.ws = ws;
@@ -2338,7 +2505,7 @@ async function connectRealtime(options = {}) {
     setConnected(true);
     appendLog("ws.open", { url: state.backend.wsUrl });
     setTurnPhase(getReadyTurnPhase());
-    setOrbMode("live", withMicrophone ? "Realtime session opened. Waiting for speech." : "Realtime text session opened.");
+    setOrbMode("live", withMicrophone ? "实时会话已打开，等待你说话。" : "实时文字会话已打开。");
     applyTtsOptions(false);
     ws.send(JSON.stringify({
       type: "session.start",
@@ -2362,7 +2529,7 @@ async function connectRealtime(options = {}) {
     setServiceBusy(false);
     setTextComposerLoading(false);
     setBackendState("WebSocket Error", "warn");
-    setOrbMode("error", "WebSocket failed to connect.");
+    setOrbMode("error", "实时通道连接失败。");
   };
 
   ws.onclose = async () => {
@@ -2378,7 +2545,7 @@ async function connectRealtime(options = {}) {
     setTurnPhase("idle");
     setConnected(false);
     setBackendState("Backend Offline", "warn");
-    setOrbMode("error", "Realtime connection closed.");
+    setOrbMode("error", "实时通道已关闭。");
     await releaseMicrophone();
     await releasePlayback();
   };
@@ -2445,7 +2612,7 @@ async function disconnectRealtime() {
   state.textInputEnabled = false;
   setTextComposerLoading(false);
   setBackendState("Stopping Session", "warn");
-  setOrbMode("stopping", "Stopping realtime session and local services...");
+  setOrbMode("stopping", "正在停止实时会话和语音服务…");
   clearConversation();
 
   try {
@@ -2455,11 +2622,11 @@ async function disconnectRealtime() {
       appendLog("services.stopped", services);
     }
     setBackendState("Services Stopped", "warn");
-    setOrbMode("", "Voice session stopped. Managed local services were cleaned up.");
+    setOrbMode("", "语音会话已停止，托管服务已清理。");
   } catch (error) {
     appendLog("services.stop_error", String(error));
     setBackendState("Stop Failed", "warn");
-    setOrbMode("error", "Failed to stop local services cleanly.");
+    setOrbMode("error", "语音服务没有正常停止。");
   } finally {
     setServiceBusy(false);
     setConnected(false);
@@ -2505,6 +2672,16 @@ for (const filterButton of els.logFilterButtons) {
   });
 }
 els.extensionCatalog?.addEventListener("click", (event) => {
+  const loginStart = event.target.closest("[data-start-netease-login]");
+  if (loginStart) {
+    void startNeteaseLogin(loginStart);
+    return;
+  }
+  const loginCopy = event.target.closest("[data-copy-netease-login]");
+  if (loginCopy) {
+    void copyNeteaseLoginCommand(loginCopy);
+    return;
+  }
   const refresh = event.target.closest("[data-extension-refresh]");
   if (refresh) {
     void loadExtensionCatalog();
@@ -2522,6 +2699,10 @@ els.extensionCatalog?.addEventListener("input", (event) => {
 els.extensionCatalog?.addEventListener("change", (event) => {
   const slider = event.target.closest("[data-music-volume]");
   if (slider && !slider.disabled) void controlNeteaseMusic("volume", { level: Number(slider.value) });
+});
+
+els.sleepWakeBtn?.addEventListener("click", () => {
+  void toggleStandby();
 });
 els.browseModelBtn.addEventListener("click", () => void browseForModel());
 els.applyLlmBtn.addEventListener("click", () => void applyLlmConfig());

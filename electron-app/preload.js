@@ -18,6 +18,7 @@ contextBridge.exposeInMainWorld("desktopApp", {
   startVoiceServices: (ttsOptions) => ipcRenderer.invoke("voice-services:start", ttsOptions),
   stopVoiceServices: () => ipcRenderer.invoke("voice-services:stop"),
   getVoiceServicesStatus: () => ipcRenderer.invoke("voice-services:get-status"),
+  setVoiceSleeping: (sleeping) => ipcRenderer.invoke("voice-services:set-sleeping", sleeping),
   getVoiceLoggingState: () => ipcRenderer.invoke("voice-logging:get-state"),
   setVoiceLoggingEnabled: (enabled) => ipcRenderer.invoke("voice-logging:set-enabled", enabled),
   openVoiceServicesLogFolder: () => ipcRenderer.invoke("voice-services:open-log-folder"),

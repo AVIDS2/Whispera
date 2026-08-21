@@ -11,7 +11,7 @@
 <body>
   <div class="scene-backdrop" id="sceneBackdrop" aria-hidden="true"></div>
   <div class="app-frame">
-    <header class="window-bar" aria-label="Window controls">
+    <header class="window-bar" aria-label="窗口控制">
       <div class="window-brand">
         <span class="brand-mark" aria-hidden="true"></span>
         <span>Jarvis</span>
@@ -23,9 +23,9 @@
           <div class="stage-pill header-stage" id="assistantStage">回应 · 空闲</div>
         </div>
         <div class="status-pill status-pill--idle" id="backendState">服务未启动</div>
-        <button class="win-btn" id="minBtn" type="button" aria-label="Minimize"><span class="material-symbols-rounded" aria-hidden="true">remove</span></button>
-        <button class="win-btn" id="maxBtn" type="button" aria-label="Maximize"><span class="material-symbols-rounded" aria-hidden="true">crop_square</span></button>
-        <button class="win-btn win-btn--danger" id="closeBtn" type="button" aria-label="Close"><span class="material-symbols-rounded" aria-hidden="true">close</span></button>
+        <button class="win-btn" id="minBtn" type="button" aria-label="最小化"><span class="material-symbols-rounded" aria-hidden="true">remove</span></button>
+        <button class="win-btn" id="maxBtn" type="button" aria-label="最大化"><span class="material-symbols-rounded" aria-hidden="true">crop_square</span></button>
+        <button class="win-btn win-btn--danger" id="closeBtn" type="button" aria-label="关闭"><span class="material-symbols-rounded" aria-hidden="true">close</span></button>
       </div>
     </header>
 
@@ -34,7 +34,7 @@
         <div class="tool-panel tool-panel--hidden" id="toolPanel">
           <section class="tool-view" id="settingsPanel" data-panel-view="settings" aria-labelledby="settingsTab">
             <div class="tool-view__header">
-              <p class="panel-kicker">Cloud first</p>
+              <p class="panel-kicker">运行配置</p>
               <h2>模型与语音</h2>
             </div>
 
@@ -60,7 +60,7 @@
 
               <div id="llmApiPanel" class="llm-mode-panel">
                 <label class="field">
-                <span>模型接口地址</span>
+                  <span>模型接口地址</span>
                   <input id="llmApiBaseUrl" type="text" placeholder="OpenAI 兼容接口地址" autocomplete="off" spellcheck="false">
                 </label>
                 <label class="field">
@@ -68,10 +68,10 @@
                   <input id="llmApiKey" type="password" placeholder="仅保存在本机配置" autocomplete="off" spellcheck="false">
                 </label>
                 <label class="field">
-                <span>模型 ID</span>
+                  <span>模型 ID</span>
                   <input id="llmApiModel" type="text" placeholder="例如 mimo-v2.5" autocomplete="off" spellcheck="false">
                 </label>
-              <div class="voice-status">实时对话默认走云端 MiMo；这里只保存本机配置，不会改变语音链路。</div>
+                <div class="voice-status" id="llmRuntimeHint">实时对话默认走云端 MiMo。</div>
               </div>
 
               <button class="primary-btn compact-btn" id="applyLlmBtn" type="button">应用模型配置</button>
@@ -79,56 +79,72 @@
             </div>
 
             <div class="tool-view__header tool-view__header--spaced">
-              <p class="panel-kicker">Voice</p>
+              <p class="panel-kicker">语音输出</p>
               <h2>音色与朗读</h2>
             </div>
 
-            <div class="voice-form">
-              <label class="field">
-                <span>本地 TTS 模型（可选）</span>
-                <select id="ttsModelVersion">
-                  <option value="1.5">VoxCPM 1.5(~6G)</option>
-                  <option value="2">VoxCPM 2(~9G)</option>
-                </select>
-              </label>
-              <label class="field">
-                <span>本地音色（可选）</span>
-                <select id="ttsLoraSelect">
-                  <option value="">默认音色</option>
-                </select>
-              </label>
-              <button class="ghost-btn compact-btn" id="refreshLoraBtn" type="button"><span class="material-symbols-rounded" aria-hidden="true">refresh</span>刷新音色目录</button>
-              <label class="field">
-                <span>参考音频（可选）</span>
-                <div class="file-picker-row">
-                  <input id="promptAudioPath" type="text" placeholder="选择本地 wav / mp3 文件">
-                  <button class="ghost-btn compact-btn file-picker-btn" id="browseAudioBtn" type="button"><span class="material-symbols-rounded" aria-hidden="true">folder_open</span>浏览</button>
+            <div class="voice-form voice-form--cloud-summary">
+              <div class="voice-runtime-card">
+                <div class="voice-runtime-card__icon material-symbols-rounded" aria-hidden="true">graphic_eq</div>
+                <div>
+                  <strong id="ttsRuntimeTitle">云端 TTS</strong>
+                  <span id="ttsRuntimeHint">当前会话使用 MiMo 云端语音；本地音色只作为备用配置。</span>
                 </div>
-              </label>
-              <label class="field">
-                <span>参考音频文本</span>
-                <textarea id="promptText" placeholder="使用参考音频时填写对应文本"></textarea>
-              </label>
-              <div class="param-row">
-                <label class="field">
-                  <span>CFG</span>
-                  <input id="ttsCfgValue" type="number" min="0.1" max="10" step="0.1" value="2.0">
-                </label>
-                <label class="field">
-                  <span>Steps</span>
-                  <input id="ttsInferenceTimesteps" type="number" min="1" max="100" step="1" value="10">
-                </label>
-                <label class="field">
-                  <span>Seed</span>
-                  <input id="ttsSeed" type="number" step="1" value="-1">
-                </label>
               </div>
-              <button class="primary-btn compact-btn" id="applyTtsBtn" type="button">应用本地 TTS 配置</button>
-              <div class="voice-status" id="ttsStatus">当前使用云端 TTS；本地音色仅在启用本地模型时生效。</div>
             </div>
 
+            <details class="advanced-section">
+              <summary>
+                <span><span class="material-symbols-rounded" aria-hidden="true">tune</span>本地 TTS 备用配置</span>
+                <span class="advanced-section__hint">不影响当前云端会话</span>
+              </summary>
+              <div class="voice-form">
+                <label class="field">
+                  <span>本地 TTS 模型</span>
+                  <select id="ttsModelVersion">
+                    <option value="1.5">VoxCPM 1.5（约 6 GB）</option>
+                    <option value="2">VoxCPM 2（约 9 GB）</option>
+                  </select>
+                </label>
+                <label class="field">
+                  <span>本地音色</span>
+                  <select id="ttsLoraSelect">
+                    <option value="">默认音色</option>
+                  </select>
+                </label>
+                <button class="ghost-btn compact-btn" id="refreshLoraBtn" type="button"><span class="material-symbols-rounded" aria-hidden="true">refresh</span>刷新音色目录</button>
+                <label class="field">
+                  <span>参考音频</span>
+                  <div class="file-picker-row">
+                    <input id="promptAudioPath" type="text" placeholder="选择本地 wav / mp3 文件">
+                    <button class="ghost-btn compact-btn file-picker-btn" id="browseAudioBtn" type="button"><span class="material-symbols-rounded" aria-hidden="true">folder_open</span>浏览</button>
+                  </div>
+                </label>
+                <label class="field">
+                  <span>参考音频文本</span>
+                  <textarea id="promptText" placeholder="使用参考音频时填写对应文本"></textarea>
+                </label>
+                <div class="param-row">
+                  <label class="field">
+                    <span>引导强度 CFG</span>
+                    <input id="ttsCfgValue" type="number" min="0.1" max="10" step="0.1" value="2.0">
+                  </label>
+                  <label class="field">
+                    <span>推理步数</span>
+                    <input id="ttsInferenceTimesteps" type="number" min="1" max="100" step="1" value="10">
+                  </label>
+                  <label class="field">
+                    <span>随机种子</span>
+                    <input id="ttsSeed" type="number" step="1" value="-1">
+                  </label>
+                </div>
+                <button class="primary-btn compact-btn" id="applyTtsBtn" type="button">保存本地 TTS 配置</button>
+                <div class="voice-status" id="ttsStatus">配置只保存在本机，切换到本地运行方式后生效。</div>
+              </div>
+            </details>
+
             <div class="tool-view__header tool-view__header--spaced">
-              <p class="panel-kicker">Settings</p>
+              <p class="panel-kicker">本地资源</p>
               <h2>资源目录</h2>
             </div>
 
@@ -147,10 +163,10 @@
 
           <section class="tool-view tool-view--logs" id="logsPanel" data-panel-view="logs" aria-labelledby="logsTab" hidden>
             <div class="tool-view__header tool-view__header--tight">
-              <p class="panel-kicker">Diagnostics</p>
+              <p class="panel-kicker">诊断信息</p>
               <h2>运行日志</h2>
             </div>
-            <div class="log-actions" aria-label="Log actions">
+            <div class="log-actions" aria-label="日志操作">
               <label class="log-capture-control" for="logCaptureToggle">
                 <span class="log-capture-copy">
                   <strong>记录服务日志与语音回合</strong>
@@ -176,10 +192,10 @@
 
           <section class="tool-view" id="datasetPanel" data-panel-view="dataset" aria-labelledby="datasetTab" hidden>
             <div class="tool-view__header">
-              <p class="panel-kicker">Agent extensions</p>
+              <p class="panel-kicker">Agent 能力</p>
               <h2>扩展与音乐</h2>
             </div>
-            <p class="tool-view__summary">这里展示项目配置的 Agent 外部扩展；Pi 会话按需加载。它们独立于 ASR、TTS 和麦克风链路。</p>
+            <p class="tool-view__summary">这里只展示已经注册的外部能力。能力由 Pi 执行，面板不会创建额外会话，也不会阻塞语音链路。</p>
             <div class="extension-list" id="extensionCatalog" aria-live="polite">
               <div class="extension-loading"><span class="material-symbols-rounded" aria-hidden="true">sync</span>正在读取扩展状态…</div>
             </div>
@@ -187,7 +203,7 @@
 
           <section class="tool-view" id="statusPanel" data-panel-view="status" aria-labelledby="statusTab" hidden>
             <div class="tool-view__header">
-              <p class="panel-kicker">Runtime</p>
+              <p class="panel-kicker">运行诊断</p>
               <h2>服务状态</h2>
             </div>
 
@@ -206,12 +222,20 @@
                 <dt>客户端版本</dt>
                 <dd id="appVersion">-</dd>
               </div>
+              <div>
+                <dt>Agent 桥接</dt>
+                <dd id="bridgeBase">-</dd>
+              </div>
+              <div>
+                <dt>当前模型</dt>
+                <dd id="runtimeModel">-</dd>
+              </div>
             </dl>
 
             <section class="status-section" aria-label="运行资源状态">
               <div class="status-section__header">
                 <div>
-                  <p class="status-section__kicker">Runtime resources</p>
+                  <p class="status-section__kicker">资源与服务</p>
                   <h3 class="status-section__title">当前运行方式</h3>
                 </div>
                 <button class="ghost-btn compact-btn status-detect-btn" id="detectResourcesBtn" type="button"><span class="material-symbols-rounded" aria-hidden="true">refresh</span>重新检测</button>
@@ -219,11 +243,11 @@
 
               <div class="resource-grid">
                 <div class="resource-item">
-                  <span class="resource-item__name">Agent / LLM</span>
+                  <span class="resource-item__name">Agent / 模型</span>
                   <span class="resource-badge" id="resourceLlamaState">检测中</span>
                 </div>
                 <div class="resource-item">
-                  <span class="resource-item__name">本地 GGUF</span>
+                  <span class="resource-item__name">本地 GGUF 备用</span>
                   <span class="resource-badge" id="resourceGgufState">检测中</span>
                 </div>
                 <div class="resource-item">
@@ -239,42 +263,28 @@
               <div class="resource-hint" id="resourceHint">正在检查本地资源…</div>
             </section>
 
-            <!--
-            <div class="orb-wrap">
-              <div class="orb" id="orb" aria-hidden="true">
-                <div class="orb__core"></div>
-                <div class="orb__ring orb__ring--one"></div>
-                <div class="orb__ring orb__ring--two"></div>
+            <section class="status-section status-section--standby" aria-label="待机与唤醒">
+              <div class="status-section__header">
+                <div>
+                  <p class="status-section__kicker">语音守候</p>
+                  <h3 class="status-section__title">待机与唤醒</h3>
+                </div>
+                <span class="resource-badge" id="sleepStateBadge">检测中</span>
               </div>
-              <div class="orb-caption" id="orbCaption">Awaiting backend connection</div>
-            </div>
+              <p class="resource-hint" id="wakeWordHint">唤醒词状态读取中…</p>
+              <button class="primary-btn compact-btn" id="sleepWakeBtn" type="button" disabled>
+                <span class="material-symbols-rounded" aria-hidden="true">bedtime</span>
+                <span id="sleepWakeLabel">进入待机</span>
+              </button>
+            </section>
 
-            <div class="flow-status" aria-label="Realtime turn status">
-              <div class="flow-step" id="flowListening">
-                <span class="flow-step__dot"></span>
-                <strong>Listening</strong>
-              </div>
-              <div class="flow-step" id="flowSpeechEnd">
-                <span class="flow-step__dot"></span>
-                <strong>Speech End</strong>
-              </div>
-              <div class="flow-step" id="flowAsr">
-                <span class="flow-step__dot"></span>
-                <strong>ASR</strong>
-              </div>
-              <div class="flow-step" id="flowLlm">
-                <span class="flow-step__dot"></span>
-                <strong>LLM</strong>
-              </div>
-            </div>
-            -->
           </section>
         </div>
 
         <nav class="tool-dock" aria-label="Tool panels">
           <button class="tool-tab" id="settingsTab" type="button" data-panel-target="settings" aria-pressed="false" aria-label="模型与语音设置">
             <span class="tool-tab__icon material-symbols-rounded" aria-hidden="true">tune</span>
-            <span class="tool-tab__label">模型</span>
+            <span class="tool-tab__label">配置</span>
           </button>
           <button class="tool-tab" id="logsTab" type="button" data-panel-target="logs" aria-pressed="false" aria-label="运行日志">
             <span class="tool-tab__icon material-symbols-rounded" aria-hidden="true">receipt_long</span>
@@ -292,25 +302,25 @@
       </section>
 
       <section class="session-console" aria-label="Voice and text controls">
-        <form class="text-composer" id="textComposer" aria-label="Text input placeholder">
+        <form class="text-composer" id="textComposer" aria-label="文字输入">
           <input id="textPromptInput" type="text" placeholder="请先启动服务" autocomplete="off">
-          <button class="send-btn" id="sendTextBtn" type="submit" aria-label="Send text message">
+          <button class="send-btn" id="sendTextBtn" type="submit" aria-label="发送文字消息">
             <span class="send-btn__icon material-symbols-rounded" aria-hidden="true">arrow_upward</span>
           </button>
         </form>
       </section>
 
-      <section class="conversation" aria-label="Conversation">
+      <section class="conversation" aria-label="对话内容">
         <div class="conversation__scroll" id="conversationScroll"></div>
         <div class="conversation__actions">
-          <div class="call-controls" aria-label="Voice session controls">
-            <button class="call-btn call-btn--start" id="connectBtn" type="button" aria-label="Start Voice Session">
+          <div class="call-controls" aria-label="语音会话控制">
+            <button class="call-btn call-btn--start" id="connectBtn" type="button" aria-label="开始语音会话">
               <span class="call-btn__icon material-symbols-rounded" aria-hidden="true">mic</span>
             </button>
-            <button class="call-btn call-btn--stop" id="disconnectBtn" type="button" aria-label="Stop Voice Session" disabled>
+            <button class="call-btn call-btn--stop" id="disconnectBtn" type="button" aria-label="停止语音会话" disabled>
               <span class="call-btn__icon material-symbols-rounded" aria-hidden="true">call_end</span>
             </button>
-            <button class="call-btn call-btn--clear" id="clearContextBtn" type="button" aria-label="Clear Conversation" disabled>
+            <button class="call-btn call-btn--clear" id="clearContextBtn" type="button" aria-label="清空当前对话" disabled>
               <span class="call-btn__icon material-symbols-rounded" aria-hidden="true">cleaning_services</span>
             </button>
           </div>

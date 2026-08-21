@@ -1320,6 +1320,16 @@ function getJarvisWebUrl() {
   }
 }
 
+async function setRealtimeSleeping(sleeping) {
+  const route = sleeping ? "sleep" : "wake";
+  const result = await postJson(`${backendEndpoint.origin}/control/${route}`, {}, 5000);
+  if (!result.ok || !result.data || result.data.ok === false) {
+    const detail = result.data && (result.data.detail || result.data.error);
+    throw new Error(detail || result.error || `无法切换待机状态（HTTP ${result.status || "连接失败"}）`);
+  }
+  return result.data;
+}
+
 function createTray() {
   if (tray || !pathExists(WINDOW_ICON_PATH, "file")) {
     return;
@@ -1488,10 +1498,19 @@ app.whenReady().then(() => {
   });
 
   ipcMain.handle("backend:get-config", () => {
+    const bridgeManaged = Boolean(JARVIS_BRIDGE_URL);
+    const llmConfig = bridgeManaged ? null : loadLlmConfig();
     return {
       httpBase: BACKEND_HTTP_BASE,
       wsUrl: BACKEND_WS_URL,
-      bridgeUrl: JARVIS_BRIDGE_URL
+      bridgeUrl: JARVIS_BRIDGE_URL,
+      bridgeManaged,
+      llmMode: bridgeManaged ? "bridge" : (llmConfig?.mode || "local"),
+      llmModel: bridgeManaged ? JARVIS_BRIDGE_MODEL : (llmConfig?.api?.model || ""),
+      asrMode: String(process.env.MINIMIND_ASR_MODE || "local").toLowerCase(),
+      ttsMode: String(process.env.MINIMIND_TTS_MODE || "local").toLowerCase(),
+      wakeWordPhrase: process.env.MINIMIND_WAKE_WORD_PHRASE || "小爱同学",
+      assistantName: process.env.JARVIS_ASSISTANT_NAME || "实时语音助手"
     };
   });
   ipcMain.handle("assets:get-resource-status", () => getResourceStatus());
@@ -1500,6 +1519,7 @@ app.whenReady().then(() => {
   ipcMain.handle("voice-services:start", (_event, ttsOptions) => startVoiceServices(ttsOptions));
   ipcMain.handle("voice-services:stop", () => stopVoiceServices());
   ipcMain.handle("voice-services:get-status", () => getVoiceServicesStatus());
+  ipcMain.handle("voice-services:set-sleeping", (_event, sleeping) => setRealtimeSleeping(Boolean(sleeping)));
   ipcMain.handle("voice-logging:get-state", () => getVoiceLoggingState());
   ipcMain.handle("voice-logging:set-enabled", (_event, enabled) => setVoiceLoggingEnabled(enabled));
   ipcMain.handle("voice-services:open-log-folder", () => shell.openPath(getServiceLogDir()));
