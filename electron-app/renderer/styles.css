@@ -2039,3 +2039,331 @@ span.send-btn__icon {
 .tool-tab.is-active .material-symbols-rounded {
   font-variation-settings: "FILL" 1, "wght" 500, "GRAD" 0, "opsz" 24;
 }
+
+/* Native renderer capability surfaces. The hidden select remains the source
+   of truth; this menu only gives it a consistent Material-style presentation. */
+.tool-view__header--spaced {
+  margin-top: 24px;
+}
+
+.tool-view--logs {
+  grid-template-rows: auto auto auto minmax(0, 1fr);
+}
+
+.custom-select {
+  position: relative;
+  min-width: 0;
+}
+
+.custom-select__native {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  clip-path: inset(50%);
+  white-space: nowrap;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.custom-select__trigger {
+  width: 100%;
+  min-height: 40px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 9px 11px;
+  background: rgba(255, 252, 246, 0.74);
+  color: var(--text);
+  cursor: pointer;
+  text-align: left;
+  transition: border-color 140ms ease, box-shadow 140ms ease, background 140ms ease;
+}
+
+.custom-select__trigger:hover,
+.custom-select.is-open .custom-select__trigger {
+  border-color: var(--primary);
+  background: var(--surface-solid);
+  box-shadow: 0 0 0 3px var(--focus-ring);
+}
+
+.custom-select__trigger > .material-symbols-rounded {
+  color: var(--muted);
+  font-size: 20px;
+  transition: transform 140ms ease;
+}
+
+.custom-select.is-open .custom-select__trigger > .material-symbols-rounded {
+  transform: rotate(180deg);
+}
+
+.custom-select__menu {
+  position: fixed;
+  z-index: 30;
+  top: 0;
+  left: 0;
+  width: 100%;
+  display: grid;
+  gap: 3px;
+  max-height: 230px;
+  overflow: auto;
+  padding: 6px;
+  border: 1px solid var(--line-strong);
+  border-radius: 12px;
+  background: var(--surface-solid);
+  box-shadow: 0 14px 30px rgba(84, 64, 45, 0.18);
+}
+
+.custom-select__option {
+  min-height: 36px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  border: 0;
+  border-radius: 8px;
+  padding: 7px 9px;
+  background: transparent;
+  color: var(--text);
+  cursor: pointer;
+  font-size: 13px;
+  text-align: left;
+}
+
+.custom-select__option:hover,
+.custom-select__option:focus-visible,
+.custom-select__option[aria-selected="true"] {
+  background: var(--primary-container);
+  color: var(--on-primary-container);
+}
+
+.custom-select__option > .material-symbols-rounded {
+  opacity: 0;
+  font-size: 18px;
+}
+
+.custom-select__option[aria-selected="true"] > .material-symbols-rounded {
+  opacity: 1;
+}
+
+.log-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 34px;
+}
+
+.log-toolbar__label {
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.log-filter {
+  display: inline-flex;
+  gap: 3px;
+  padding: 3px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface-muted);
+}
+
+.log-filter__btn,
+.text-btn {
+  min-height: 28px;
+  border: 0;
+  border-radius: 7px;
+  padding: 5px 9px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.log-filter__btn:hover,
+.log-filter__btn.is-active,
+.text-btn:hover {
+  background: var(--surface-solid);
+  color: var(--text);
+}
+
+.log-toolbar > .text-btn {
+  margin-left: auto;
+}
+
+.extension-list {
+  display: grid;
+  gap: 10px;
+  min-height: 0;
+  overflow: auto;
+  padding-right: 2px;
+}
+
+.extension-card {
+  display: grid;
+  gap: 10px;
+  padding: 13px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: rgba(255, 252, 246, 0.72);
+}
+
+.extension-card__header,
+.extension-card__identity,
+.extension-card__actions {
+  display: flex;
+  align-items: center;
+}
+
+.extension-card__header {
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.extension-card__identity {
+  min-width: 0;
+  gap: 9px;
+}
+
+.extension-card__identity > div {
+  min-width: 0;
+}
+
+.extension-card__icon {
+  width: 34px;
+  height: 34px;
+  display: grid;
+  place-items: center;
+  flex: 0 0 auto;
+  border-radius: 10px;
+  background: var(--primary-container);
+  color: var(--on-primary-container);
+  font-size: 20px;
+}
+
+.extension-card h3 {
+  margin: 0;
+  color: var(--text);
+  font-size: 13px;
+}
+
+.extension-card__identity p {
+  margin: 2px 0 0;
+  overflow: hidden;
+  color: var(--faint);
+  font-family: var(--mono);
+  font-size: 10px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.extension-card__description {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.extension-card__capabilities {
+  color: var(--faint);
+  font-family: var(--mono);
+  font-size: 10px;
+  line-height: 1.5;
+}
+
+.extension-badge {
+  flex: 0 0 auto;
+  padding: 4px 8px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  color: var(--muted);
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.extension-badge--ok {
+  border-color: rgba(135, 155, 131, 0.48);
+  background: var(--green-soft);
+  color: #4d6848;
+}
+
+.extension-badge--warn {
+  border-color: rgba(180, 138, 87, 0.45);
+  background: #f1e4d0;
+  color: #7a5a31;
+}
+
+.music-state {
+  min-height: 34px;
+  display: flex;
+  align-items: center;
+  padding: 7px 9px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--surface-muted);
+  color: var(--text);
+  font-size: 12px;
+}
+
+.extension-card__actions {
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.icon-action {
+  width: 34px;
+  height: 34px;
+  display: grid;
+  place-items: center;
+  border: 1px solid var(--line);
+  border-radius: 50%;
+  background: var(--surface-solid);
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.icon-action:hover {
+  border-color: var(--line-strong);
+  background: var(--primary-container);
+  color: var(--on-primary-container);
+}
+
+.icon-action--primary {
+  border-color: rgba(135, 155, 131, 0.5);
+  background: var(--green-soft);
+  color: #465840;
+}
+
+.icon-action:disabled,
+.text-btn:disabled {
+  cursor: not-allowed;
+  opacity: 0.42;
+}
+
+.icon-action .material-symbols-rounded {
+  font-size: 19px;
+}
+
+.extension-loading,
+.extension-list .empty-state {
+  min-height: 82px;
+  display: grid;
+  place-content: center;
+  gap: 6px;
+  border: 1px dashed var(--line-strong);
+  border-radius: 12px;
+  color: var(--muted);
+  font-size: 12px;
+  text-align: center;
+}
+
+.extension-loading .material-symbols-rounded {
+  justify-self: center;
+  font-size: 20px;
+}

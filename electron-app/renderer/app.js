@@ -26,9 +26,12 @@ const els = {
   resourceTtsState: document.getElementById("resourceTtsState"),
   resourceHint: document.getElementById("resourceHint"),
   eventLog: document.getElementById("eventLog"),
+  clearLogBtn: document.getElementById("clearLogBtn"),
+  logFilterButtons: [...document.querySelectorAll("[data-log-filter]")],
   logCaptureToggle: document.getElementById("logCaptureToggle"),
   logCaptureHint: document.getElementById("logCaptureHint"),
   openServiceLogsBtn: document.getElementById("openServiceLogsBtn"),
+  extensionCatalog: document.getElementById("extensionCatalog"),
   llmModeLocalBtn: document.getElementById("llmModeLocalBtn"),
   llmModeApiBtn: document.getElementById("llmModeApiBtn"),
   llmLocalPanel: document.getElementById("llmLocalPanel"),
@@ -119,7 +122,10 @@ const state = {
   textInputComposing: false,
   backend: {
     httpBase: "",
-    wsUrl: ""
+    wsUrl: "",
+    bridgeUrl: "",
+    asrMode: "cloud",
+    ttsMode: "cloud"
   },
   llm: {
     mode: "api",
@@ -133,6 +139,10 @@ const state = {
     }
   },
   resourceStatus: null,
+  extensionCatalog: null,
+  logFilter: "important",
+  logEntries: [],
+  lastVadLog: null,
   logCaptureEnabled: false,
   serviceLogsDir: "",
   turnCaptureDir: "",
@@ -585,7 +595,19 @@ function getCurrentConversationMessage(role) {
 function setConversationStage(role, text, tone) {
   const stageEl = role === "user" ? els.userStage : els.assistantStage;
   const label = role === "user" ? "聆听" : "回应";
-  stageEl.textContent = `${label} ${text}`;
+  const stageLabels = {
+    Idle: "空闲",
+    Waiting: "等待",
+    Done: "完成",
+    ASR: "识别中",
+    LLM: "生成中",
+    Speaking: "播报中",
+    Interrupted: "已打断",
+    Error: "错误",
+    "Speech End": "语音结束",
+    Streaming: "流式中"
+  };
+  stageEl.textContent = `${label} ${stageLabels[text] || text}`;
   stageEl.className = "stage-pill header-stage";
   if (tone) {
     stageEl.classList.add(`stage-pill--${tone}`);
@@ -688,67 +710,68 @@ function setResourceBadge(el, mode, text) {
 function renderResourceStatus() {
   const status = state.resourceStatus;
   if (!status) {
-    setResourceBadge(els.resourceLlamaState, "", "Checking");
-    setResourceBadge(els.resourceGgufState, "", "Checking");
-    setResourceBadge(els.resourceAsrState, "", "Checking");
-    setResourceBadge(els.resourceTtsState, "", "Checking");
-    els.resourceHint.textContent = "Checking installation assets...";
+    setResourceBadge(els.resourceLlamaState, "", "检测中");
+    setResourceBadge(els.resourceGgufState, "", "检测中");
+    setResourceBadge(els.resourceAsrState, "", "检测中");
+    setResourceBadge(els.resourceTtsState, "", "检测中");
+    els.resourceHint.textContent = "正在检查本地资源…";
     return;
   }
 
+  const llmApiReady = state.llm.mode === "api"
+    && Boolean(String(state.llm.api.baseUrl || "").trim() && String(state.llm.api.model || "").trim());
+  const asrCloud = String(state.backend.asrMode || "cloud").toLowerCase() === "cloud";
+  const ttsCloud = String(state.backend.ttsMode || "cloud").toLowerCase() === "cloud";
+
   setResourceBadge(
     els.resourceLlamaState,
-    state.llm.mode === "api"
-      ? "ok"
-      : status.llama.exists
-        ? "ok"
-        : "warn",
-    state.llm.mode === "api" ? "API Mode" : status.llama.exists ? "Installed" : "Missing"
+    state.llm.mode === "api" && llmApiReady || status.llama.exists ? "ok" : "warn",
+    state.llm.mode === "api" ? (llmApiReady ? "云端 API" : "待配置") : status.llama.exists ? "已安装" : "未找到"
   );
   setResourceBadge(
     els.resourceAsrState,
-    status.asr.exists ? "ok" : "warn",
-    status.asr.exists ? "Installed" : "Missing"
+    asrCloud || status.asr.exists ? "ok" : "warn",
+    asrCloud ? "云端 API" : status.asr.exists ? "本地已安装" : "未找到"
   );
   setResourceBadge(
     els.resourceTtsState,
-    status.tts.exists ? "ok" : "warn",
-    status.tts.exists ? "Installed" : "Missing"
+    ttsCloud || status.tts.exists ? "ok" : "warn",
+    ttsCloud ? "云端 API" : status.tts.exists ? "本地已安装" : "未找到"
   );
 
   if (state.llm.mode === "api") {
-    const apiReady = Boolean(String(state.llm.api.baseUrl || "").trim() && String(state.llm.api.model || "").trim());
-    setResourceBadge(els.resourceGgufState, apiReady ? "ok" : "warn", apiReady ? "API Model" : "Configure");
+    setResourceBadge(els.resourceGgufState, llmApiReady ? "ok" : "warn", llmApiReady ? "无需本地 GGUF" : "待配置 API");
   } else if (status.llm.exists) {
-    setResourceBadge(els.resourceGgufState, "ok", "Ready");
+    setResourceBadge(els.resourceGgufState, "ok", "已就绪");
   } else if (status.llm.source === "assets.multiple") {
-    setResourceBadge(els.resourceGgufState, "warn", "Select Model");
+    setResourceBadge(els.resourceGgufState, "warn", "请选择模型");
   } else {
-    setResourceBadge(els.resourceGgufState, "warn", "Missing");
+    setResourceBadge(els.resourceGgufState, "warn", "未找到");
   }
 
   const missing = [];
   if (state.llm.mode === "api") {
-    if (!String(state.llm.api.baseUrl || "").trim()) missing.push("API base URL");
-    if (!String(state.llm.api.model || "").trim()) missing.push("API model");
+    if (!String(state.llm.api.baseUrl || "").trim()) missing.push("API 地址");
+    if (!String(state.llm.api.model || "").trim()) missing.push("模型 ID");
   } else {
     if (!status.llama.exists) missing.push("llama runtime");
-    if (!status.llm.exists) missing.push(status.llm.source === "assets.multiple" ? "GGUF selection" : "GGUF");
+    if (!status.llm.exists) missing.push(status.llm.source === "assets.multiple" ? "GGUF 模型选择" : "GGUF");
   }
-  if (!status.asr.exists) missing.push("ASR");
-  if (!status.tts.exists) missing.push("TTS");
+  if (!asrCloud && !status.asr.exists) missing.push("本地 ASR");
+  if (!ttsCloud && !status.tts.exists) missing.push("本地 TTS");
 
   if (!missing.length) {
     if (state.llm.mode === "api") {
-      els.resourceHint.textContent = `Core assets detected. Using remote API model ${state.llm.api.model || ""}.`;
+      const audio = [asrCloud ? "ASR 云端" : "ASR 本地", ttsCloud ? "TTS 云端" : "TTS 本地"].join("、");
+      els.resourceHint.textContent = `当前使用 MiMo 云端 Agent；${audio}，本地模型无需安装。`;
     } else {
       const ggufSource = status.llm.source === "assets.auto" ? "auto-selected GGUF" : "configured GGUF";
-      els.resourceHint.textContent = `Core assets detected. Using ${ggufSource} from assets.`;
+      els.resourceHint.textContent = `本地 Agent 已就绪，使用 ${ggufSource}。`;
     }
     return;
   }
 
-  els.resourceHint.textContent = `Missing: ${missing.join(", ")}. Expected under ${status.assetsRoot}.`;
+  els.resourceHint.textContent = `还需要配置：${missing.join("、")}。资源目录：${status.assetsRoot || "默认目录"}`;
 }
 
 async function detectResources() {
@@ -757,7 +780,7 @@ async function detectResources() {
   }
 
   els.detectResourcesBtn.disabled = true;
-  els.resourceHint.textContent = "Checking installation assets...";
+  els.resourceHint.textContent = "正在检查本地资源…";
 
   try {
     const status = await window.desktopApp.getResourceStatus();
@@ -766,7 +789,7 @@ async function detectResources() {
     appendLog("assets.status", status);
   } catch (error) {
     appendLog("assets.status_error", String(error));
-    els.resourceHint.textContent = "Resource detection failed.";
+    els.resourceHint.textContent = "资源检测失败，请查看日志。";
   } finally {
     els.detectResourcesBtn.disabled = false;
   }
@@ -1150,8 +1173,238 @@ async function refreshLoraCatalog() {
   appendLog("tts.lora.catalog", { count: models.length, source });
 }
 
+function enhanceNativeSelect(select) {
+  if (!select || select.dataset.customized === "true") return;
+  select.dataset.customized = "true";
+  const wrapper = document.createElement("div");
+  wrapper.className = "custom-select";
+  select.parentNode.insertBefore(wrapper, select);
+  wrapper.appendChild(select);
+  select.classList.add("custom-select__native");
+  select.tabIndex = -1;
+
+  const trigger = document.createElement("button");
+  trigger.type = "button";
+  trigger.className = "custom-select__trigger";
+  trigger.setAttribute("aria-haspopup", "listbox");
+  trigger.setAttribute("aria-expanded", "false");
+  trigger.setAttribute("aria-label", select.getAttribute("aria-label") || "选择项");
+  trigger.innerHTML = '<span class="custom-select__label"></span><span class="material-symbols-rounded" aria-hidden="true">expand_more</span>';
+
+  const menu = document.createElement("div");
+  menu.className = "custom-select__menu";
+  menu.setAttribute("role", "listbox");
+  menu.hidden = true;
+  wrapper.append(trigger, menu);
+
+  const label = trigger.querySelector(".custom-select__label");
+  const positionMenu = () => {
+    const rect = trigger.getBoundingClientRect();
+    const maxHeight = Math.max(140, Math.min(260, window.innerHeight - 24));
+    menu.style.left = `${Math.round(rect.left)}px`;
+    menu.style.width = `${Math.round(rect.width)}px`;
+    menu.style.maxHeight = `${maxHeight}px`;
+    const menuHeight = Math.min(menu.scrollHeight || maxHeight, maxHeight);
+    const below = window.innerHeight - rect.bottom - 8;
+    const top = below >= menuHeight + 6
+      ? rect.bottom + 6
+      : Math.max(8, rect.top - menuHeight - 6);
+    menu.style.top = `${Math.round(top)}px`;
+  };
+  const close = () => {
+    menu.hidden = true;
+    trigger.setAttribute("aria-expanded", "false");
+    wrapper.classList.remove("is-open");
+    menu.style.left = "";
+    menu.style.top = "";
+    menu.style.width = "";
+  };
+  const open = () => {
+    if (select.disabled || !select.options.length) return;
+    menu.hidden = false;
+    positionMenu();
+    trigger.setAttribute("aria-expanded", "true");
+    wrapper.classList.add("is-open");
+  };
+  const sync = () => {
+    const selected = select.options[select.selectedIndex];
+    label.textContent = selected?.textContent || "请选择";
+    menu.replaceChildren();
+    for (const option of select.options) {
+      const item = document.createElement("button");
+      item.type = "button";
+      item.className = "custom-select__option";
+      item.dataset.value = option.value;
+      item.setAttribute("role", "option");
+      item.setAttribute("aria-selected", String(option.value === select.value));
+      item.innerHTML = `<span>${escapeHtml(option.textContent || option.value)}</span><span class="material-symbols-rounded" aria-hidden="true">check</span>`;
+      item.disabled = option.disabled;
+      item.addEventListener("click", () => {
+        if (option.disabled) return;
+        select.value = option.value;
+        select.dispatchEvent(new Event("change", { bubbles: true }));
+        close();
+        sync();
+        trigger.focus();
+      });
+      menu.appendChild(item);
+    }
+  };
+  trigger.addEventListener("click", () => (menu.hidden ? open() : close()));
+  trigger.addEventListener("keydown", (event) => {
+    if (["ArrowDown", "Enter", " "].includes(event.key)) {
+      event.preventDefault();
+      open();
+      menu.querySelector(".custom-select__option[aria-selected='true']")?.focus();
+    }
+  });
+  document.addEventListener("pointerdown", (event) => {
+    if (!wrapper.contains(event.target)) close();
+  });
+  window.addEventListener("resize", () => {
+    if (!menu.hidden) positionMenu();
+  });
+  els.toolPanel?.addEventListener("scroll", () => {
+    if (!menu.hidden) positionMenu();
+  });
+  new MutationObserver(sync).observe(select, { childList: true, subtree: true, attributes: true });
+  select.addEventListener("change", sync);
+  sync();
+}
+
+function escapeHtml(value) {
+  return String(value).replace(/[&<>"']/g, (character) => ({
+    "&": "&amp;",
+    "<": "&lt;",
+    ">": "&gt;",
+    '"': "&quot;",
+    "'": "&#39;"
+  })[character]);
+}
+
+function extensionFetch(path, options = {}) {
+  if (!state.backend.bridgeUrl) throw new Error("Agent bridge 未连接");
+  return fetch(`${state.backend.bridgeUrl}${path}`, {
+    ...options,
+    headers: { "content-type": "application/json", ...(options.headers || {}) }
+  });
+}
+
+function renderExtensionCatalog(payload) {
+  if (!els.extensionCatalog) return;
+  const extensions = Array.isArray(payload?.extensions) ? payload.extensions : [];
+  if (!extensions.length) {
+    els.extensionCatalog.innerHTML = '<div class="empty-state"><strong>暂未发现外部扩展</strong><span>Agent bridge 在线后会在这里显示实际加载的扩展。</span></div>';
+    return;
+  }
+  els.extensionCatalog.replaceChildren();
+  for (const extension of extensions) {
+    const card = document.createElement("article");
+    card.className = "extension-card";
+    const isMusic = extension.id === "netease_music";
+    const auth = extension.auth || {};
+    const statusText = isMusic
+      ? auth.authenticated ? "已登录" : auth.configured ? "未登录" : "未配置"
+      : extension.status || "已加载";
+    const statusTone = isMusic
+      ? auth.authenticated ? "ok" : "warn"
+      : ["已配置", "已加载"].includes(extension.status) ? "ok" : "warn";
+    const actionText = isMusic
+      ? (auth.authenticated ? "网易云音乐 CLI 已就绪，可控制本机播放器。" : "播放需要一次官方 CLI 登录；Jarvis 不会自动弹出重复登录流程。")
+      : (extension.description || "由 Agent bridge 管理的外部能力。");
+    card.innerHTML = `
+      <div class="extension-card__header">
+        <div class="extension-card__identity">
+          <span class="extension-card__icon material-symbols-rounded" aria-hidden="true">${isMusic ? "music_note" : "extension"}</span>
+          <div><h3>${escapeHtml(extension.label || extension.id)}</h3><p>${escapeHtml(extension.package || extension.id)}</p></div>
+        </div>
+        <span class="extension-badge extension-badge--${statusTone}">${escapeHtml(statusText)}</span>
+      </div>
+      <p class="extension-card__description">${escapeHtml(actionText)}</p>
+      ${!isMusic ? `<div class="extension-card__capabilities">工具：${escapeHtml((extension.tools || []).join("、") || "无可见工具")}</div>` : ""}
+      ${isMusic ? `
+        <div class="music-state" id="musicState">${escapeHtml(extension.player?.summary || "播放器状态未读取")}</div>
+        <div class="extension-card__capabilities">可用：${escapeHtml((extension.availableActions || []).join("、") || "暂无可验证命令")}</div>
+        <div class="extension-card__actions" role="group" aria-label="网易云音乐控制">
+          <button type="button" class="icon-action" data-music-action="previous" aria-label="上一首" title="上一首"><span class="material-symbols-rounded" aria-hidden="true">skip_previous</span></button>
+          <button type="button" class="icon-action icon-action--primary" data-music-action="pause" aria-label="暂停" title="暂停"><span class="material-symbols-rounded" aria-hidden="true">pause</span></button>
+          <button type="button" class="icon-action" data-music-action="resume" aria-label="继续播放" title="继续播放"><span class="material-symbols-rounded" aria-hidden="true">play_arrow</span></button>
+          <button type="button" class="icon-action" data-music-action="next" aria-label="下一首" title="下一首"><span class="material-symbols-rounded" aria-hidden="true">skip_next</span></button>
+          <button type="button" class="text-btn" data-music-action="state">刷新播放状态</button>
+          <button type="button" class="text-btn" data-extension-refresh="true">刷新登录状态</button>
+        </div>` : ""}
+    `;
+    if (isMusic) {
+      const actions = new Set(extension.availableActions || []);
+      card.querySelectorAll("[data-music-action]").forEach((button) => {
+        const action = button.dataset.musicAction;
+        const command = action === "previous" ? "prev" : action;
+        button.disabled = !actions.has(command) || (!auth.authenticated && command !== "state");
+      });
+    }
+    els.extensionCatalog.appendChild(card);
+  }
+}
+
+async function loadExtensionCatalog() {
+  if (!els.extensionCatalog || !state.backend.bridgeUrl) {
+    if (els.extensionCatalog) els.extensionCatalog.innerHTML = '<div class="empty-state"><strong>Agent bridge 未连接</strong><span>扩展面板不会影响语音对话，请先启动 agent bridge。</span></div>';
+    return;
+  }
+  try {
+    const response = await extensionFetch("/v1/extensions");
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    state.extensionCatalog = await response.json();
+    renderExtensionCatalog(state.extensionCatalog);
+  } catch (error) {
+    appendLog("extensions.status_error", String(error));
+    els.extensionCatalog.innerHTML = '<div class="empty-state"><strong>扩展状态暂不可用</strong><span>Agent bridge 未返回扩展状态，语音链路仍可独立运行。</span></div>';
+  }
+}
+
+async function controlNeteaseMusic(action) {
+  try {
+    const response = await extensionFetch("/v1/extensions/netease-music/control", {
+      method: "POST",
+      body: JSON.stringify({ action })
+    });
+    const payload = await response.json();
+    if (!response.ok) throw new Error(payload?.error?.message || `HTTP ${response.status}`);
+    appendLog("extensions.netease.control", { action, state: payload.state || null });
+    const musicState = document.getElementById("musicState");
+    if (musicState) musicState.textContent = payload.summary || "播放器状态已更新";
+  } catch (error) {
+    appendLog("extensions.netease.control_error", String(error));
+    const musicState = document.getElementById("musicState");
+    if (musicState) musicState.textContent = `操作失败：${String(error.message || error)}`;
+  }
+}
+
 function setBackendState(text, tone) {
-  els.backendState.textContent = text;
+  const labels = {
+    "Backend Offline": "服务未启动",
+    "Backend Error": "服务错误",
+    "Backend Reachable": "服务可用",
+    "Backend Not Configured": "服务未配置",
+    "Checking Backend": "检查服务",
+    "WebSocket Live": "实时连接",
+    "WebSocket Error": "实时连接错误",
+    "Starting Services": "启动服务",
+    "Service Start Failed": "服务启动失败",
+    "Preparing Audio": "准备音频",
+    "Audio Output Error": "音频输出错误",
+    "Microphone Error": "麦克风错误",
+    "Opening WebSocket": "打开实时连接",
+    "Stopping Session": "停止会话",
+    "Services Stopped": "服务已停止",
+    "Stop Failed": "停止失败",
+    "LLM Empty": "模型未返回文本",
+    "LLM Error": "模型错误",
+    "ASR Error": "识别错误",
+    "Models Warmed": "模型已预热",
+    "Warmup Failed": "预热失败"
+  };
+  els.backendState.textContent = labels[text] || text;
   els.backendState.className = "status-pill";
   if (tone) {
     els.backendState.classList.add(`status-pill--${tone}`);
@@ -1324,9 +1577,73 @@ function getLogTone(type) {
   return "info";
 }
 
+function logTypeLabel(type) {
+  const labels = {
+    "app.ready": "应用就绪",
+    "health.ok": "服务健康",
+    "health.error": "服务健康检查失败",
+    "ws.open": "实时连接已打开",
+    "ws.close": "实时连接已关闭",
+    "ws.close_timeout": "实时连接关闭超时",
+    "session.ready": "会话就绪",
+    "server.ready": "语音服务就绪",
+    "vad": "语音活动",
+    "asr.started": "开始识别",
+    "asr.completed": "识别完成",
+    "asr.error": "识别失败",
+    "assistant.started": "开始生成回复",
+    "assistant.completed": "回复完成",
+    "assistant.error": "回复失败",
+    "assistant.audio.start": "开始播报",
+    "assistant.audio.completed": "播报完成",
+    "assistant.audio.error": "播报失败",
+    "services.ready": "服务已启动",
+    "services.stopped": "服务已停止",
+    "extensions.status_error": "扩展状态失败",
+    "extensions.netease.control": "音乐控制",
+    "extensions.netease.control_error": "音乐控制失败"
+  };
+  return labels[type] || String(type || "事件").replace(/[._-]+/g, " ");
+}
+
+function isImportantLog(type) {
+  const normalized = String(type || "").toLowerCase();
+  return !["vad", "assistant.audio.chunk", "process.output"].includes(normalized);
+}
+
+function renderLogEntries() {
+  if (!els.eventLog) return;
+  els.eventLog.replaceChildren();
+  const entries = state.logFilter === "all"
+    ? state.logEntries
+    : state.logEntries.filter((item) => isImportantLog(item.type));
+  for (const item of entries) {
+    const entry = document.createElement("div");
+    entry.className = `log-entry log-entry--${getLogTone(item.type)}`;
+    const meta = document.createElement("div");
+    meta.className = "log-entry__meta";
+    const typeBadge = document.createElement("span");
+    typeBadge.className = "log-entry__type";
+    typeBadge.textContent = logTypeLabel(item.type);
+    const timestamp = document.createElement("time");
+    timestamp.className = "log-entry__time";
+    timestamp.textContent = formatLogTimestamp(new Date(item.timestamp));
+    const content = document.createElement("pre");
+    content.textContent = item.safe;
+    meta.append(typeBadge, timestamp);
+    entry.append(meta, content);
+    els.eventLog.appendChild(entry);
+  }
+}
+
 function appendLog(type, payload) {
-  const entry = document.createElement("div");
-  entry.className = `log-entry log-entry--${getLogTone(type)}`;
+  if (!els.eventLog) return;
+  const normalizedType = String(type || "message");
+  if (normalizedType === "vad") {
+    const speaking = Boolean(payload?.speaking);
+    if (state.lastVadLog && state.lastVadLog.speaking === speaking) return;
+    state.lastVadLog = { speaking, timestamp: Date.now() };
+  }
   let displayPayload = payload;
   if (payload && payload.type === "assistant.audio.chunk") {
     displayPayload = {
@@ -1335,24 +1652,9 @@ function appendLog(type, payload) {
     };
   }
   const safe = typeof displayPayload === "string" ? displayPayload : JSON.stringify(displayPayload, null, 2);
-
-  const meta = document.createElement("div");
-  meta.className = "log-entry__meta";
-
-  const typeBadge = document.createElement("span");
-  typeBadge.className = "log-entry__type";
-  typeBadge.textContent = type;
-
-  const timestamp = document.createElement("time");
-  timestamp.className = "log-entry__time";
-  timestamp.textContent = formatLogTimestamp();
-
-  const content = document.createElement("pre");
-  content.textContent = safe;
-
-  meta.append(typeBadge, timestamp);
-  entry.append(meta, content);
-  els.eventLog.prepend(entry);
+  state.logEntries.unshift({ type: normalizedType, safe, timestamp: Date.now() });
+  if (state.logEntries.length > 160) state.logEntries.length = 160;
+  renderLogEntries();
 }
 
 function renderLogCaptureState() {
@@ -1364,8 +1666,8 @@ function renderLogCaptureState() {
   }
   const captureLocation = state.turnCaptureDir || state.serviceLogsDir || "";
   els.logCaptureHint.textContent = state.logCaptureEnabled
-    ? "Capture is on. Service logs and per-turn user audio/transcripts are being written for this runtime."
-    : "Capture is off. No service logs or per-turn user audio/transcripts are being written.";
+    ? "已开启，将写入本次运行的服务日志与语音回合记录。"
+    : "当前关闭，不会写入服务日志或用户音频。";
   els.logCaptureHint.title = captureLocation || "";
 }
 
@@ -1411,9 +1713,13 @@ function setConnected(connected) {
 }
 
 function applyBackendConfig(backendConfig) {
-  state.backend = backendConfig;
-  els.httpBase.textContent = backendConfig.httpBase;
-  els.wsUrl.textContent = backendConfig.wsUrl;
+  state.backend = {
+    ...state.backend,
+    ...backendConfig,
+    bridgeUrl: String(backendConfig.bridgeUrl || state.backend.bridgeUrl || "").replace(/\/+$/, "")
+  };
+  els.httpBase.textContent = state.backend.httpBase || "未配置";
+  els.wsUrl.textContent = state.backend.wsUrl || "未配置";
 }
 
 function setServiceBusy(busy) {
@@ -1648,7 +1954,7 @@ async function bootstrap() {
   } else {
     renderLogCaptureState();
   }
-  els.appVersion.textContent = `${appInfo.name} ${appInfo.version}`;
+  els.appVersion.textContent = `Jarvis ${appInfo.version}`;
   appendLog("app.ready", { appInfo, backendConfig });
   if (window.desktopApp.onVoiceServicesEvent) {
     window.desktopApp.onVoiceServicesEvent((event) => {
@@ -1683,6 +1989,9 @@ async function bootstrap() {
   await detectResources();
   await refreshLoraCatalog().catch((error) => appendLog("tts.lora.catalog_error", String(error)));
   await loadTtsConfigFromStorage();
+  enhanceNativeSelect(els.ttsModelVersion);
+  enhanceNativeSelect(els.ttsLoraSelect);
+  await loadExtensionCatalog();
   setTextComposerLoading(false);
   updateTextComposerState();
   setConnected(false);
@@ -2167,6 +2476,31 @@ els.logCaptureToggle?.addEventListener("change", (event) => {
 });
 els.openServiceLogsBtn.addEventListener("click", () => {
   window.desktopApp.openVoiceServicesLogFolder().catch((error) => appendLog("services.open_log_folder_error", String(error)));
+});
+els.clearLogBtn?.addEventListener("click", () => {
+  state.logEntries = [];
+  state.lastVadLog = null;
+  renderLogEntries();
+});
+for (const filterButton of els.logFilterButtons) {
+  filterButton.addEventListener("click", () => {
+    state.logFilter = filterButton.dataset.logFilter === "all" ? "all" : "important";
+    for (const button of els.logFilterButtons) {
+      const active = button === filterButton;
+      button.classList.toggle("is-active", active);
+      button.setAttribute("aria-pressed", String(active));
+    }
+    renderLogEntries();
+  });
+}
+els.extensionCatalog?.addEventListener("click", (event) => {
+  const refresh = event.target.closest("[data-extension-refresh]");
+  if (refresh) {
+    void loadExtensionCatalog();
+    return;
+  }
+  const control = event.target.closest("[data-music-action]");
+  if (control && !control.disabled) void controlNeteaseMusic(control.dataset.musicAction);
 });
 els.browseModelBtn.addEventListener("click", () => void browseForModel());
 els.applyLlmBtn.addEventListener("click", () => void applyLlmConfig());

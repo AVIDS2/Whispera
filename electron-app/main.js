@@ -1490,7 +1490,8 @@ app.whenReady().then(() => {
   ipcMain.handle("backend:get-config", () => {
     return {
       httpBase: BACKEND_HTTP_BASE,
-      wsUrl: BACKEND_WS_URL
+      wsUrl: BACKEND_WS_URL,
+      bridgeUrl: JARVIS_BRIDGE_URL
     };
   });
   ipcMain.handle("assets:get-resource-status", () => getResourceStatus());
