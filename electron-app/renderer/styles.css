@@ -2311,6 +2311,27 @@ span.send-btn__icon {
   font-size: 12px;
 }
 
+.music-volume {
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr) 28px;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.music-volume input[type="range"] {
+  width: 100%;
+  accent-color: var(--primary);
+}
+
+.music-volume output {
+  color: var(--text);
+  font-family: var(--mono);
+  font-size: 10px;
+  text-align: right;
+}
+
 .extension-card__actions {
   flex-wrap: wrap;
   gap: 6px;

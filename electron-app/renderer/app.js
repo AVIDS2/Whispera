@@ -1325,11 +1325,17 @@ function renderExtensionCatalog(payload) {
       ${isMusic ? `
         <div class="music-state" id="musicState">${escapeHtml(extension.player?.summary || "播放器状态未读取")}</div>
         <div class="extension-card__capabilities">可用：${escapeHtml((extension.availableActions || []).join("、") || "暂无可验证命令")}</div>
+        <label class="music-volume" for="musicVolume">
+          <span class="material-symbols-rounded" aria-hidden="true">volume_up</span>
+          <input id="musicVolume" data-music-volume type="range" min="0" max="100" step="1" value="${Number.isFinite(Number(extension.player?.volume)) ? Number(extension.player.volume) : 70}" aria-label="网易云音量">
+          <output id="musicVolumeValue">${Number.isFinite(Number(extension.player?.volume)) ? Number(extension.player.volume) : 70}</output>
+        </label>
         <div class="extension-card__actions" role="group" aria-label="网易云音乐控制">
           <button type="button" class="icon-action" data-music-action="previous" aria-label="上一首" title="上一首"><span class="material-symbols-rounded" aria-hidden="true">skip_previous</span></button>
           <button type="button" class="icon-action icon-action--primary" data-music-action="pause" aria-label="暂停" title="暂停"><span class="material-symbols-rounded" aria-hidden="true">pause</span></button>
           <button type="button" class="icon-action" data-music-action="resume" aria-label="继续播放" title="继续播放"><span class="material-symbols-rounded" aria-hidden="true">play_arrow</span></button>
           <button type="button" class="icon-action" data-music-action="next" aria-label="下一首" title="下一首"><span class="material-symbols-rounded" aria-hidden="true">skip_next</span></button>
+          <button type="button" class="icon-action" data-music-action="stop" aria-label="停止" title="停止"><span class="material-symbols-rounded" aria-hidden="true">stop</span></button>
           <button type="button" class="text-btn" data-music-action="state">刷新播放状态</button>
           <button type="button" class="text-btn" data-extension-refresh="true">刷新登录状态</button>
         </div>` : ""}
@@ -1339,7 +1345,7 @@ function renderExtensionCatalog(payload) {
       card.querySelectorAll("[data-music-action]").forEach((button) => {
         const action = button.dataset.musicAction;
         const command = action === "previous" ? "prev" : action;
-        button.disabled = !actions.has(command) || (!auth.authenticated && command !== "state");
+        button.disabled = !actions.has(command);
       });
     }
     els.extensionCatalog.appendChild(card);
@@ -1362,17 +1368,22 @@ async function loadExtensionCatalog() {
   }
 }
 
-async function controlNeteaseMusic(action) {
+async function controlNeteaseMusic(action, details = {}) {
   try {
     const response = await extensionFetch("/v1/extensions/netease-music/control", {
       method: "POST",
-      body: JSON.stringify({ action })
+      body: JSON.stringify({ action, ...details })
     });
     const payload = await response.json();
     if (!response.ok) throw new Error(payload?.error?.message || `HTTP ${response.status}`);
     appendLog("extensions.netease.control", { action, state: payload.state || null });
     const musicState = document.getElementById("musicState");
     if (musicState) musicState.textContent = payload.summary || "播放器状态已更新";
+    if (action === "volume") {
+      const value = Number(details.level);
+      const output = document.getElementById("musicVolumeValue");
+      if (output && Number.isFinite(value)) output.value = String(value);
+    }
   } catch (error) {
     appendLog("extensions.netease.control_error", String(error));
     const musicState = document.getElementById("musicState");
@@ -2501,6 +2512,16 @@ els.extensionCatalog?.addEventListener("click", (event) => {
   }
   const control = event.target.closest("[data-music-action]");
   if (control && !control.disabled) void controlNeteaseMusic(control.dataset.musicAction);
+});
+els.extensionCatalog?.addEventListener("input", (event) => {
+  const slider = event.target.closest("[data-music-volume]");
+  if (!slider) return;
+  const output = document.getElementById("musicVolumeValue");
+  if (output) output.value = slider.value;
+});
+els.extensionCatalog?.addEventListener("change", (event) => {
+  const slider = event.target.closest("[data-music-volume]");
+  if (slider && !slider.disabled) void controlNeteaseMusic("volume", { level: Number(slider.value) });
 });
 els.browseModelBtn.addEventListener("click", () => void browseForModel());
 els.applyLlmBtn.addEventListener("click", () => void applyLlmConfig());
