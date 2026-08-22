@@ -1357,7 +1357,8 @@ function renderExtensionCatalog(payload) {
     set_tts_voice: "切换音色",
     set_assistant_standby: "待机 / 唤醒",
     show_assistant_expression: "角色状态",
-    delegate_task: "后台任务"
+    delegate_task: "后台任务",
+    youtube_media: "YouTube 视频"
   };
   const musicActionLabels = {
     search: "搜索歌曲",
