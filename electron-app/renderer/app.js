@@ -1389,7 +1389,10 @@ function renderExtensionCatalog(payload) {
     set_assistant_standby: "待机 / 唤醒",
     show_assistant_expression: "角色状态",
     delegate_task: "后台任务",
-    youtube_media: "YouTube 视频"
+    youtube_media: "YouTube 视频",
+    screen_snapshot: "查看屏幕",
+    screen_state: "读取界面",
+    screen_action: "操作屏幕"
   };
   const musicActionLabels = {
     search: "搜索歌曲",
