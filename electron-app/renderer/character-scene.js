@@ -194,28 +194,6 @@
       }));
     });
 
-    const ribbonGradient = make("linearGradient", {
-      id: `${uid}-ribbon`,
-      x1: "0",
-      y1: "0",
-      x2: "1",
-      y2: "0",
-      gradientUnits: "objectBoundingBox"
-    });
-    [
-      ["0", "#1de2df", "0"],
-      ["0.22", "#43c7ff", "0.42"],
-      ["0.5", "#ff7bd2", "0.52"],
-      ["0.78", "#ffc867", "0.36"],
-      ["1", "#5e7dff", "0"]
-    ].forEach(([offset, color, opacity]) => {
-      ribbonGradient.appendChild(make("stop", {
-        offset,
-        "stop-color": color,
-        "stop-opacity": opacity
-      }));
-    });
-
     const cloudSpecs = [
       ["#35e5db", "#2768d8", "82", "76", "104"],
       ["#ee4db7", "#6a2dce", "172", "65", "92"],
@@ -238,7 +216,7 @@
       );
       return gradient;
     });
-    defs.append(bodyGradient, glowGradient, ribbonGradient, ...cloudGradients);
+    defs.append(bodyGradient, glowGradient, ...cloudGradients);
 
     target.body.setAttribute("fill", `url(#${bodyGradient.id})`);
 
@@ -265,50 +243,11 @@
       clouds.push(cloud);
       nebula.appendChild(cloud);
     });
-    const cloudWisps = [
-      ["M18 118 C 54 82, 76 70, 118 84 S 188 120, 220 82", "#39d9dc", "18", "0.14"],
-      ["M16 178 C 48 142, 90 146, 140 166 S 190 184, 218 144", "#ed56be", "15", "0.12"],
-      ["M20 52 C 58 84, 112 48, 170 68 S 202 90, 218 68", "#6a66ff", "11", "0.12"]
-    ];
-    cloudWisps.forEach(([d, color, width, opacity]) => {
-      const wisp = make("path", {
-        d,
-        fill: "none",
-        stroke: color,
-        "stroke-width": width,
-        "stroke-linecap": "round",
-        opacity
-      });
-      nebula.appendChild(wisp);
-    });
-
     const overlay = make("g", {
       "clip-path": `url(#${clipId})`,
       "pointer-events": "none",
       opacity: "0.9"
     });
-    const ribbonPaths = [
-      ["M16 92 C 54 46, 140 42, 218 104", "2.4", "0.2", "120 220"],
-      ["M16 156 C 62 96, 166 110, 218 166", "1.8", "0.16", "90 190"],
-      ["M24 214 C 92 164, 170 188, 214 132", "1.5", "0.14", "80 180"],
-      ["M20 42 C 74 92, 154 70, 216 48", "1.2", "0.1", "150 260"]
-    ];
-    const ribbons = [];
-    for (const [d, width, opacity, dash] of ribbonPaths) {
-      const ribbon = make("path", {
-        d,
-        fill: "none",
-        stroke: `url(#${ribbonGradient.id})`,
-        "stroke-width": width,
-        "stroke-linecap": "round",
-        "stroke-dasharray": dash,
-        "stroke-dashoffset": "0",
-        opacity
-      });
-      ribbons.push(ribbon);
-      overlay.appendChild(ribbon);
-    }
-
     const flare = make("ellipse", {
       cx: "114",
       cy: "114",
@@ -394,10 +333,6 @@
           cloud.setAttribute("rx", (Math.min(72, Number(cloudSpecs[index][4]) * 0.72) * pulse).toFixed(2));
         });
         flare.setAttribute("transform", `rotate(${(elapsed * -32).toFixed(2)} 114 114) scale(${(1 + Math.sin(elapsed * 3.1) * 0.18).toFixed(3)} 1)`);
-        ribbons.forEach((ribbon, index) => {
-          ribbon.setAttribute("stroke-dashoffset", `${(-elapsed * (46 + index * 18)).toFixed(2)}`);
-          ribbon.setAttribute("opacity", (0.32 + 0.2 * Math.sin(elapsed * 2.2 + index * 0.9)).toFixed(3));
-        });
         for (const star of [...stars.children, ...sparkles.children]) {
           const base = Number(star.dataset.baseOpacity || 0.5);
           const phase = Number(star.dataset.phase || 0);
@@ -417,7 +352,6 @@
         sparkles.remove();
         bodyGradient.remove();
         glowGradient.remove();
-        ribbonGradient.remove();
         cloudGradients.forEach((gradient) => gradient.remove());
         target.body.setAttribute("fill", "var(--fg, #000)");
       }

@@ -48,7 +48,7 @@ test("cosmic character skin stays an additive visual layer", async () => {
   assert.match(adapterSource, /linearGradient/);
   assert.match(adapterSource, /radialGradient/);
   assert.match(adapterSource, /sparkles/);
-  assert.match(adapterSource, /stroke-dashoffset/);
+  assert.doesNotMatch(adapterSource, /cloudWisps|ribbonPaths|stroke-dasharray|stroke-dashoffset/);
   assert.match(adapterSource, /cloudGradients\.forEach/);
   assert.match(adapterSource, /flare\.setAttribute\("transform"/);
   assert.match(adapterSource, /cosmicBodyVisual\?\.destroy\(\)/);
