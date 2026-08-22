@@ -394,7 +394,16 @@
   const handleGazePointerMove = (event) => {
     if (!pointerFollowEnabled) return;
     lastPointerAt = performance.now();
-    character.setGazeTarget({ x: event.clientX, y: event.clientY });
+    const rect = svg.getBoundingClientRect();
+    const centerX = rect.left + rect.width / 2;
+    const centerY = rect.top + rect.height / 2;
+    // The upstream pointer map is intentionally subtle for a small login
+    // preview. Amplify the host target so the larger desktop character reads
+    // as following the cursor without requiring a press or drag.
+    character.setGazeTarget({
+      x: centerX + (event.clientX - centerX) * 1.85,
+      y: centerY + (event.clientY - centerY) * 1.85
+    });
   };
   const clearGazePointer = () => {
     character.setGazeTarget(null);
@@ -406,8 +415,8 @@
       clearGazePointer();
     }
   };
-  window.addEventListener("pointermove", handleGazePointerMove, { passive: true });
-  window.addEventListener("mousemove", handleGazePointerMove, { passive: true });
+  window.addEventListener("pointermove", handleGazePointerMove, { passive: true, capture: true });
+  window.addEventListener("mousemove", handleGazePointerMove, { passive: true, capture: true });
   document.documentElement.addEventListener("pointerleave", clearGazePointer);
 
   let currentRawState = "spawning";
@@ -494,8 +503,8 @@
     stage.removeEventListener("pointermove", handlePointerMove);
     stage.removeEventListener("pointerup", handlePointerUp);
     stage.removeEventListener("pointercancel", handlePointerUp);
-    window.removeEventListener("pointermove", handleGazePointerMove);
-    window.removeEventListener("mousemove", handleGazePointerMove);
+    window.removeEventListener("pointermove", handleGazePointerMove, true);
+    window.removeEventListener("mousemove", handleGazePointerMove, true);
     document.documentElement.removeEventListener("pointerleave", clearGazePointer);
     cosmicBodyVisual?.destroy();
     character.destroy();
