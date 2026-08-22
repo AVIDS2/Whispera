@@ -1049,6 +1049,7 @@ button {
 .log-switch__track {
   position: absolute;
   inset: 0;
+  pointer-events: none;
   border-radius: 999px;
   background: rgba(143, 122, 95, 0.24);
   border: 1px solid rgba(143, 122, 95, 0.3);
@@ -3353,6 +3354,41 @@ body {
 #statusPanel .status-section__header {
   padding-bottom: 9px;
   border-bottom: 1px solid rgba(181, 164, 145, 0.32);
+}
+
+.pointer-follow-control {
+  min-height: 62px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 11px 12px;
+  border: 1px solid rgba(108, 126, 148, 0.24);
+  border-radius: 10px;
+  background: rgba(255, 253, 248, 0.78);
+  cursor: pointer;
+}
+
+.pointer-follow-control > span:first-child {
+  min-width: 0;
+  display: grid;
+  gap: 4px;
+}
+
+.pointer-follow-control strong {
+  color: var(--shell-ink);
+  font-size: 12px;
+}
+
+.pointer-follow-control small {
+  color: var(--shell-muted);
+  font-size: 10px;
+  line-height: 1.4;
+}
+
+.pointer-follow-control:hover {
+  border-color: rgba(108, 126, 148, 0.46);
+  background: var(--shell-surface-strong);
 }
 
 @media (max-width: 760px) {

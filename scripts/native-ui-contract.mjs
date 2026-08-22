@@ -14,6 +14,8 @@ assert.doesNotMatch(withoutComments, /id=["']pingBtn["']/, "dead Ping control mu
 assert.match(styles, /Native desktop shell refinement/, "native renderer shell refinement layer is missing");
 assert.match(styles, /grid-template-columns:\s*repeat\(2, minmax\(0, 1fr\)\)/, "resource surface must keep its responsive grid");
 assert.match(styles, /\.text-composer[\s\S]*?transform:\s*none/, "composer must not depend on a fixed horizontal transform");
+assert.match(html, /id="pointerFollowToggle"/, "native character pointer-follow control is missing");
+assert.match(app, /applyPointerFollowPreference\(event\.target\.checked\)/, "pointer-follow control is not wired");
 const buttonTags = [...withoutComments.matchAll(/<button\b[^>]*>/gi)].map((match) => match[0]);
 const buttonIds = buttonTags
   .map((tag) => tag.match(/\bid="([^"]+)"/i)?.[1])

@@ -216,7 +216,20 @@
       );
       return gradient;
     });
-    defs.append(bodyGradient, glowGradient, ...cloudGradients);
+    const coreGradient = make("radialGradient", {
+      id: `${uid}-core`,
+      cx: "114",
+      cy: "116",
+      r: "72",
+      gradientUnits: "userSpaceOnUse"
+    });
+    coreGradient.append(
+      make("stop", { offset: "0", "stop-color": "#efffff", "stop-opacity": "0.5" }),
+      make("stop", { offset: "0.22", "stop-color": "#73eaff", "stop-opacity": "0.22" }),
+      make("stop", { offset: "0.62", "stop-color": "#c84fe7", "stop-opacity": "0.08" }),
+      make("stop", { offset: "1", "stop-color": "#10204b", "stop-opacity": "0" })
+    );
+    defs.append(bodyGradient, glowGradient, coreGradient, ...cloudGradients);
 
     target.body.setAttribute("fill", `url(#${bodyGradient.id})`);
 
@@ -243,6 +256,15 @@
       clouds.push(cloud);
       nebula.appendChild(cloud);
     });
+    const coreGlow = make("ellipse", {
+      cx: "114",
+      cy: "116",
+      rx: "48",
+      ry: "58",
+      fill: `url(#${coreGradient.id})`,
+      opacity: "0.34"
+    });
+    nebula.appendChild(coreGlow);
     const overlay = make("g", {
       "clip-path": `url(#${clipId})`,
       "pointer-events": "none",
@@ -266,15 +288,15 @@
     });
     const starColors = ["#fff7da", "#b9f6ff", "#ffd6f5", "#f3caff", "#d8fff4"];
     for (let index = 0; index < 140; index += 1) {
-      const x = (index * 83.173 + 17.4) % 238 + 10;
-      const y = (index * 47.619 + 31.8) % 238 + 10;
-      const radius = 0.22 + ((index * 17) % 13) / 15;
+      const x = 18 + (((Math.sin((index + 1) * 12.9898) * 43758.5453) % 1 + 1) % 1) * 192;
+      const y = 18 + (((Math.sin((index + 1) * 78.233) * 12345.6789) % 1 + 1) % 1) * 192;
+      const radius = 0.2 + (((Math.sin((index + 1) * 39.3467) * 24634.6345) % 1 + 1) % 1) * 0.9;
       const star = make("circle", {
         cx: x.toFixed(2),
         cy: y.toFixed(2),
         r: radius.toFixed(2),
         fill: starColors[index % starColors.length],
-        opacity: (0.28 + (index % 5) * 0.12).toFixed(2)
+        opacity: (0.16 + (index % 7) * 0.065).toFixed(2)
       });
       star.dataset.baseOpacity = star.getAttribute("opacity");
       star.dataset.phase = String(index * 0.73);
@@ -332,6 +354,9 @@
           cloud.setAttribute("opacity", (0.62 + Math.sin(elapsed * 1.6 + index) * 0.08).toFixed(3));
           cloud.setAttribute("rx", (Math.min(72, Number(cloudSpecs[index][4]) * 0.72) * pulse).toFixed(2));
         });
+        coreGlow.setAttribute("opacity", (0.24 + Math.sin(elapsed * 2.4) * 0.08).toFixed(3));
+        coreGlow.setAttribute("rx", (44 + Math.sin(elapsed * 1.7) * 7).toFixed(2));
+        coreGlow.setAttribute("ry", (54 + Math.cos(elapsed * 1.35) * 9).toFixed(2));
         flare.setAttribute("transform", `rotate(${(elapsed * -32).toFixed(2)} 114 114) scale(${(1 + Math.sin(elapsed * 3.1) * 0.18).toFixed(3)} 1)`);
         for (const star of [...stars.children, ...sparkles.children]) {
           const base = Number(star.dataset.baseOpacity || 0.5);
@@ -353,12 +378,37 @@
         bodyGradient.remove();
         glowGradient.remove();
         cloudGradients.forEach((gradient) => gradient.remove());
+        coreGradient.remove();
         target.body.setAttribute("fill", "var(--fg, #000)");
       }
     };
   }
 
   const cosmicBodyVisual = createCosmicBodyVisual(character, reducedMotion);
+
+  // The upstream playground wires pointer-following from its host page. The
+  // native window has a draggable shell and several pointer-transparent layers,
+  // so feed the engine a direct client-space target as a stable fallback.
+  let pointerFollowEnabled = !reducedMotion;
+  let lastPointerAt = 0;
+  const handleGazePointerMove = (event) => {
+    if (!pointerFollowEnabled) return;
+    lastPointerAt = performance.now();
+    character.setGazeTarget({ x: event.clientX, y: event.clientY });
+  };
+  const clearGazePointer = () => {
+    character.setGazeTarget(null);
+  };
+  const setPointerFollow = (enabled) => {
+    pointerFollowEnabled = Boolean(enabled) && !reducedMotion;
+    character.setFollowPointer(pointerFollowEnabled);
+    if (!pointerFollowEnabled) {
+      clearGazePointer();
+    }
+  };
+  window.addEventListener("pointermove", handleGazePointerMove, { passive: true });
+  window.addEventListener("mousemove", handleGazePointerMove, { passive: true });
+  document.documentElement.addEventListener("pointerleave", clearGazePointer);
 
   let currentRawState = "spawning";
   let settleTimer = null;
@@ -444,6 +494,9 @@
     stage.removeEventListener("pointermove", handlePointerMove);
     stage.removeEventListener("pointerup", handlePointerUp);
     stage.removeEventListener("pointercancel", handlePointerUp);
+    window.removeEventListener("pointermove", handleGazePointerMove);
+    window.removeEventListener("mousemove", handleGazePointerMove);
+    document.documentElement.removeEventListener("pointerleave", clearGazePointer);
     cosmicBodyVisual?.destroy();
     character.destroy();
   }
@@ -464,6 +517,9 @@
 
   window.__whisperaVisual = Object.freeze({
     getRenderer: () => "character",
-    getState: () => character.snapshot()
+    getState: () => character.snapshot(),
+    setPointerFollow,
+    getPointerState: () => ({ enabled: pointerFollowEnabled, lastPointerAt })
   });
+  window.dispatchEvent(new CustomEvent("whispera:visual-ready"));
 })();

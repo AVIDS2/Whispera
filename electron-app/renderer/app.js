@@ -30,6 +30,8 @@ const els = {
   wakeWordHint: document.getElementById("wakeWordHint"),
   sleepWakeBtn: document.getElementById("sleepWakeBtn"),
   sleepWakeLabel: document.getElementById("sleepWakeLabel"),
+  pointerFollowToggle: document.getElementById("pointerFollowToggle"),
+  pointerFollowBadge: document.getElementById("pointerFollowBadge"),
   eventLog: document.getElementById("eventLog"),
   clearLogBtn: document.getElementById("clearLogBtn"),
   logFilterButtons: [...document.querySelectorAll("[data-log-filter]")],
@@ -226,6 +228,36 @@ function getReadyOrbMessage() {
   return isVoiceSessionActive()
     ? "实时通道已连接，麦克风正在守候。"
     : "实时通道已连接，可以输入文字。";
+}
+
+function applyPointerFollowPreference(enabled) {
+  const next = Boolean(enabled);
+  try {
+    window.localStorage.setItem("jarvis.pointerFollow", String(next));
+  } catch (_) {
+    // Local preference storage is optional in the native shell.
+  }
+  const visual = window.__whisperaVisual;
+  if (visual?.setPointerFollow) {
+    visual.setPointerFollow(next);
+  }
+  if (els.pointerFollowToggle) {
+    els.pointerFollowToggle.checked = next;
+  }
+  if (els.pointerFollowBadge) {
+    els.pointerFollowBadge.textContent = next ? "已开启" : "已关闭";
+    els.pointerFollowBadge.className = `resource-badge ${next ? "resource-badge--ok" : "resource-badge--warn"}`;
+  }
+}
+
+function restorePointerFollowPreference() {
+  let enabled = true;
+  try {
+    enabled = window.localStorage.getItem("jarvis.pointerFollow") !== "false";
+  } catch (_) {
+    // Use the default when local storage is unavailable.
+  }
+  applyPointerFollowPreference(enabled);
 }
 
 function settleAssistantVisualAfterPlayback() {
@@ -2676,6 +2708,11 @@ els.extensionCatalog?.addEventListener("change", (event) => {
 els.sleepWakeBtn?.addEventListener("click", () => {
   void toggleStandby();
 });
+els.pointerFollowToggle?.addEventListener("change", (event) => {
+  applyPointerFollowPreference(event.target.checked);
+});
+window.addEventListener("whispera:visual-ready", restorePointerFollowPreference, { once: false });
+restorePointerFollowPreference();
 els.browseModelBtn.addEventListener("click", () => void browseForModel());
 els.applyLlmBtn.addEventListener("click", () => void applyLlmConfig());
 els.llmModeLocalBtn.addEventListener("click", () => setLlmMode("local", { persist: true }));
