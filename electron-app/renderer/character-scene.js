@@ -227,20 +227,37 @@
       opacity: "0.9"
     });
     const ribbonPaths = [
-      ["M-24 92 C 32 32, 148 36, 282 106", "3.6", "0.46"],
-      ["M-20 156 C 56 88, 182 108, 272 172", "2.8", "0.34"],
-      ["M18 224 C 92 158, 184 190, 256 126", "2.2", "0.28"]
+      ["M-24 92 C 32 32, 148 36, 282 106", "7.2", "0.62", "34 46"],
+      ["M-20 156 C 56 88, 182 108, 272 172", "5.2", "0.48", "24 38"],
+      ["M18 224 C 92 158, 184 190, 256 126", "4.4", "0.42", "18 34"],
+      ["M-10 42 C 72 104, 166 70, 270 42", "3.1", "0.34", "14 52"]
     ];
-    for (const [d, width, opacity] of ribbonPaths) {
-      overlay.appendChild(make("path", {
+    const ribbons = [];
+    for (const [d, width, opacity, dash] of ribbonPaths) {
+      const ribbon = make("path", {
         d,
         fill: "none",
         stroke: `url(#${ribbonGradient.id})`,
         "stroke-width": width,
         "stroke-linecap": "round",
+        "stroke-dasharray": dash,
+        "stroke-dashoffset": "0",
         opacity
-      }));
+      });
+      ribbons.push(ribbon);
+      overlay.appendChild(ribbon);
     }
+
+    const flare = make("ellipse", {
+      cx: "114",
+      cy: "114",
+      rx: "76",
+      ry: "22",
+      fill: `url(#${glowGradient.id})`,
+      opacity: "0.3",
+      "pointer-events": "none"
+    });
+    overlay.appendChild(flare);
 
     const stars = make("g", {
       "clip-path": `url(#${clipId})`,
@@ -306,7 +323,14 @@
       }
       if (!reduceMotion) {
         bodyGradient.setAttribute("gradientTransform", `rotate(${(18 + elapsed * 5.2).toFixed(2)} 0.5 0.5)`);
-        overlay.setAttribute("transform", `rotate(${(elapsed * 4.2).toFixed(2)} 114 114)`);
+        overlay.setAttribute("transform", `rotate(${(elapsed * 8.5).toFixed(2)} 114 114) translate(${(Math.sin(elapsed * 0.72) * 8).toFixed(2)} ${(Math.cos(elapsed * 0.6) * 5).toFixed(2)})`);
+        flare.setAttribute("transform", `rotate(${(elapsed * -17).toFixed(2)} 114 114) scale(${(1 + Math.sin(elapsed * 1.6) * 0.16).toFixed(3)} 1)`);
+        ribbons.forEach((ribbon, index) => {
+          ribbon.setAttribute("stroke-dashoffset", `${(-elapsed * (26 + index * 11)).toFixed(2)}`);
+          ribbon.setAttribute("opacity", (0.3 + 0.18 * Math.sin(elapsed * 1.3 + index)).toFixed(3));
+        });
+        stars.setAttribute("transform", `rotate(${(elapsed * 2.8).toFixed(2)} 114 114)`);
+        sparkles.setAttribute("transform", `rotate(${(elapsed * -4.8).toFixed(2)} 114 114)`);
         for (const star of [...stars.children, ...sparkles.children]) {
           const base = Number(star.dataset.baseOpacity || 0.5);
           const phase = Number(star.dataset.phase || 0);
