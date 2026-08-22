@@ -3165,3 +3165,226 @@ body {
     transition-duration: 0.001ms !important;
   }
 }
+
+/* Page-level hierarchy for the four native tool views. These selectors are
+   deliberately scoped to the tool panel so the live conversation remains
+   untouched. */
+.tool-view {
+  --panel-accent: var(--shell-primary);
+  border-top: 3px solid var(--panel-accent);
+  background: rgba(255, 253, 248, 0.34);
+}
+
+#logsPanel {
+  --panel-accent: #9a7654;
+}
+
+#datasetPanel {
+  --panel-accent: #6d8c76;
+}
+
+#statusPanel {
+  --panel-accent: #6c7e94;
+}
+
+.tool-view__header {
+  grid-template-columns: 38px minmax(0, 1fr) auto;
+  grid-template-rows: auto auto;
+  column-gap: 10px;
+  align-items: center;
+  margin-bottom: 18px;
+  padding: 7px 0 14px;
+}
+
+.tool-view__header::before {
+  content: none;
+  display: none;
+}
+
+.tool-view__header-icon {
+  grid-column: 1;
+  grid-row: 1 / span 2;
+  width: 36px;
+  height: 36px;
+  display: grid;
+  place-items: center;
+  border: 1px solid color-mix(in srgb, var(--panel-accent) 28%, var(--shell-line));
+  border-radius: 11px;
+  background: color-mix(in srgb, var(--panel-accent) 11%, var(--shell-surface-strong));
+  color: var(--panel-accent);
+  font-family: "Material Symbols Rounded";
+  font-size: 20px;
+  font-variation-settings: "FILL" 1, "wght" 500, "GRAD" 0, "opsz" 24;
+}
+
+.tool-view__header .panel-kicker {
+  grid-column: 2;
+  grid-row: 1;
+  margin: 0;
+}
+
+.tool-view__header h2 {
+  grid-column: 2;
+  grid-row: 2;
+  min-width: 0;
+  margin: 0;
+}
+
+.tool-view__header .panel-badge {
+  grid-column: 3;
+  grid-row: 1 / span 2;
+  align-self: center;
+}
+
+.panel-badge {
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
+  padding: 4px 8px;
+  border: 1px solid var(--shell-line);
+  border-radius: 999px;
+  background: rgba(247, 242, 235, 0.8);
+  color: var(--shell-muted);
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  white-space: nowrap;
+}
+
+.panel-badge--live {
+  border-color: rgba(86, 113, 80, 0.3);
+  background: var(--shell-primary-soft);
+  color: var(--shell-primary);
+}
+
+.tool-view__header::after {
+  left: 48px;
+  width: 48px;
+  height: 3px;
+  background: var(--panel-accent);
+}
+
+.tool-dock {
+  position: relative;
+  isolation: isolate;
+}
+
+.tool-dock::before {
+  content: "工具面板";
+  position: absolute;
+  top: -17px;
+  left: 2px;
+  color: var(--shell-subtle);
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+.tool-tab {
+  min-width: 0;
+  z-index: 1;
+  border: 1px solid transparent;
+}
+
+.tool-tab[aria-pressed="true"],
+.tool-tab.is-active {
+  border-color: rgba(86, 113, 80, 0.26);
+  box-shadow: inset 0 -3px 0 var(--shell-primary);
+}
+
+.tool-tab[aria-pressed="true"] .tool-tab__icon,
+.tool-tab.is-active .tool-tab__icon {
+  font-variation-settings: "FILL" 1, "wght" 600, "GRAD" 0, "opsz" 24;
+}
+
+#settingsPanel .llm-mode-switch {
+  min-height: 48px;
+  align-items: stretch;
+}
+
+#settingsPanel .llm-mode-btn {
+  min-height: 38px;
+  font-size: 11px;
+}
+
+#settingsPanel .voice-runtime-card {
+  min-height: 70px;
+}
+
+#logsPanel .log-actions {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: stretch;
+}
+
+#logsPanel .log-capture-control {
+  min-height: 72px;
+}
+
+#logsPanel .service-log-folder-btn {
+  min-width: 126px;
+  height: 100%;
+}
+
+#datasetPanel .tool-view__summary {
+  margin: -3px 0 14px;
+  padding: 10px 12px;
+  border-left: 3px solid rgba(109, 140, 118, 0.6);
+  border-radius: 0 9px 9px 0;
+  background: rgba(224, 234, 219, 0.54);
+  color: #536657;
+}
+
+#datasetPanel .extension-card {
+  border-top: 2px solid rgba(109, 140, 118, 0.45);
+}
+
+#statusPanel .kv {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  column-gap: 14px;
+}
+
+#statusPanel .kv div:nth-child(odd) {
+  border-right: 1px solid rgba(181, 164, 145, 0.28);
+  padding-right: 10px;
+}
+
+#statusPanel .status-section__header {
+  padding-bottom: 9px;
+  border-bottom: 1px solid rgba(181, 164, 145, 0.32);
+}
+
+@media (max-width: 760px) {
+  .tool-dock::before {
+    display: none;
+  }
+
+  .tool-view__header {
+    grid-template-columns: 34px minmax(0, 1fr) auto;
+  }
+
+  .tool-view__header-icon {
+    width: 32px;
+    height: 32px;
+    font-size: 18px;
+  }
+
+  #logsPanel .log-actions {
+    grid-template-columns: 1fr;
+  }
+
+  #logsPanel .service-log-folder-btn {
+    min-height: 40px;
+    height: auto;
+  }
+
+  #statusPanel .kv {
+    grid-template-columns: 1fr;
+  }
+
+  #statusPanel .kv div:nth-child(odd) {
+    border-right: 0;
+    padding-right: 0;
+  }
+}

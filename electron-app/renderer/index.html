@@ -34,8 +34,10 @@
         <div class="tool-panel tool-panel--hidden" id="toolPanel">
           <section class="tool-view" id="settingsPanel" data-panel-view="settings" aria-labelledby="settingsTab">
             <div class="tool-view__header">
+              <span class="tool-view__header-icon material-symbols-rounded" aria-hidden="true">tune</span>
               <p class="panel-kicker">运行配置</p>
               <h2>模型与语音</h2>
+              <span class="panel-badge panel-badge--live">云端优先</span>
             </div>
 
             <div class="voice-form llm-form">
@@ -79,8 +81,10 @@
             </div>
 
             <div class="tool-view__header tool-view__header--spaced">
+              <span class="tool-view__header-icon material-symbols-rounded" aria-hidden="true">graphic_eq</span>
               <p class="panel-kicker">语音输出</p>
               <h2>音色与朗读</h2>
+              <span class="panel-badge">实时</span>
             </div>
 
             <div class="voice-form voice-form--cloud-summary">
@@ -144,8 +148,10 @@
             </details>
 
             <div class="tool-view__header tool-view__header--spaced">
+              <span class="tool-view__header-icon material-symbols-rounded" aria-hidden="true">folder_special</span>
               <p class="panel-kicker">本地资源</p>
               <h2>资源目录</h2>
+              <span class="panel-badge">可选</span>
             </div>
 
             <div class="voice-form">
@@ -163,8 +169,10 @@
 
           <section class="tool-view tool-view--logs" id="logsPanel" data-panel-view="logs" aria-labelledby="logsTab" hidden>
             <div class="tool-view__header tool-view__header--tight">
+              <span class="tool-view__header-icon material-symbols-rounded" aria-hidden="true">receipt_long</span>
               <p class="panel-kicker">诊断信息</p>
               <h2>运行日志</h2>
+              <span class="panel-badge">仅本机</span>
             </div>
             <div class="log-actions" aria-label="日志操作">
               <label class="log-capture-control" for="logCaptureToggle">
@@ -192,8 +200,10 @@
 
           <section class="tool-view" id="datasetPanel" data-panel-view="dataset" aria-labelledby="datasetTab" hidden>
             <div class="tool-view__header">
+              <span class="tool-view__header-icon material-symbols-rounded" aria-hidden="true">extension</span>
               <p class="panel-kicker">Agent 能力</p>
               <h2>扩展与音乐</h2>
+              <span class="panel-badge panel-badge--live">外接能力</span>
             </div>
             <p class="tool-view__summary">这里只展示已经注册的外部能力。能力由 Pi 执行，面板不会创建额外会话，也不会阻塞语音链路。</p>
             <div class="extension-list" id="extensionCatalog" aria-live="polite">
@@ -203,8 +213,10 @@
 
           <section class="tool-view" id="statusPanel" data-panel-view="status" aria-labelledby="statusTab" hidden>
             <div class="tool-view__header">
+              <span class="tool-view__header-icon material-symbols-rounded" aria-hidden="true">monitor_heart</span>
               <p class="panel-kicker">运行诊断</p>
               <h2>服务状态</h2>
+              <span class="panel-badge">实时检查</span>
             </div>
 
             <dl class="kv">
