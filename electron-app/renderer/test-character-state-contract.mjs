@@ -41,3 +41,13 @@ test("voice renderer accepts additive visual-state events without replacing voic
   assert.match(appSource, /case "asr\.started":/);
   assert.match(appSource, /case "assistant\.audio\.chunk":/);
 });
+
+test("cosmic character skin stays an additive visual layer", async () => {
+  const adapterSource = await read("character-scene.js");
+  assert.match(adapterSource, /createCosmicBodyVisual/);
+  assert.match(adapterSource, /linearGradient/);
+  assert.match(adapterSource, /radialGradient/);
+  assert.match(adapterSource, /sparkles/);
+  assert.match(adapterSource, /cosmicBodyVisual\?\.destroy\(\)/);
+  assert.match(adapterSource, /requestAnimationFrame\(animate\)/);
+});

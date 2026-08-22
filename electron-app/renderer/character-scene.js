@@ -129,6 +129,210 @@
   character.setInk("#111111");
   character.setEyeColor("#f3efe6");
 
+  function createCosmicBodyVisual(target, reduceMotion) {
+    const ns = "http://www.w3.org/2000/svg";
+    const defs = target.svg.querySelector("defs");
+    const clipPath = target.clipPath?.parentElement;
+    const clipId = clipPath?.id;
+    if (!defs || !clipId || !target.body || !target.group) {
+      return null;
+    }
+
+    const uid = `jarvis-cosmic-${Math.random().toString(36).slice(2, 8)}`;
+    const make = (tag, attrs = {}) => {
+      const node = document.createElementNS(ns, tag);
+      for (const [name, value] of Object.entries(attrs)) {
+        node.setAttribute(name, value);
+      }
+      return node;
+    };
+
+    const bodyGradient = make("linearGradient", {
+      id: `${uid}-body`,
+      x1: "0",
+      y1: "0.05",
+      x2: "1",
+      y2: "0.95",
+      gradientUnits: "objectBoundingBox",
+      gradientTransform: "rotate(18 0.5 0.5)"
+    });
+    [
+      ["0", "#ffcc73", "0.98"],
+      ["0.16", "#ff5ebc", "0.95"],
+      ["0.38", "#8056ff", "0.98"],
+      ["0.58", "#23c9d6", "0.98"],
+      ["0.78", "#2465c5", "0.98"],
+      ["1", "#101e47", "1"]
+    ].forEach(([offset, color, opacity]) => {
+      bodyGradient.appendChild(make("stop", {
+        offset,
+        "stop-color": color,
+        "stop-opacity": opacity
+      }));
+    });
+
+    const glowGradient = make("radialGradient", {
+      id: `${uid}-glow`,
+      cx: "0.34",
+      cy: "0.22",
+      r: "0.82",
+      gradientUnits: "objectBoundingBox"
+    });
+    [
+      ["0", "#fff6d8", "0.7"],
+      ["0.28", "#ff9dca", "0.24"],
+      ["0.7", "#4b7fff", "0.08"],
+      ["1", "#10204b", "0"]
+    ].forEach(([offset, color, opacity]) => {
+      glowGradient.appendChild(make("stop", {
+        offset,
+        "stop-color": color,
+        "stop-opacity": opacity
+      }));
+    });
+
+    const ribbonGradient = make("linearGradient", {
+      id: `${uid}-ribbon`,
+      x1: "0",
+      y1: "0",
+      x2: "1",
+      y2: "0",
+      gradientUnits: "objectBoundingBox"
+    });
+    [
+      ["0", "#1de2df", "0"],
+      ["0.22", "#43c7ff", "0.42"],
+      ["0.5", "#ff7bd2", "0.52"],
+      ["0.78", "#ffc867", "0.36"],
+      ["1", "#5e7dff", "0"]
+    ].forEach(([offset, color, opacity]) => {
+      ribbonGradient.appendChild(make("stop", {
+        offset,
+        "stop-color": color,
+        "stop-opacity": opacity
+      }));
+    });
+    defs.append(bodyGradient, glowGradient, ribbonGradient);
+
+    target.body.setAttribute("fill", `url(#${bodyGradient.id})`);
+
+    const glowBody = target.body.cloneNode(false);
+    glowBody.setAttribute("fill", `url(#${glowGradient.id})`);
+    glowBody.setAttribute("opacity", "0.52");
+    glowBody.setAttribute("pointer-events", "none");
+
+    const overlay = make("g", {
+      "clip-path": `url(#${clipId})`,
+      "pointer-events": "none",
+      opacity: "0.9"
+    });
+    const ribbonPaths = [
+      ["M-24 92 C 32 32, 148 36, 282 106", "3.6", "0.46"],
+      ["M-20 156 C 56 88, 182 108, 272 172", "2.8", "0.34"],
+      ["M18 224 C 92 158, 184 190, 256 126", "2.2", "0.28"]
+    ];
+    for (const [d, width, opacity] of ribbonPaths) {
+      overlay.appendChild(make("path", {
+        d,
+        fill: "none",
+        stroke: `url(#${ribbonGradient.id})`,
+        "stroke-width": width,
+        "stroke-linecap": "round",
+        opacity
+      }));
+    }
+
+    const stars = make("g", {
+      "clip-path": `url(#${clipId})`,
+      "pointer-events": "none",
+      opacity: "0.86"
+    });
+    const starColors = ["#fff7da", "#b9f6ff", "#ffd6f5", "#f3caff", "#d8fff4"];
+    for (let index = 0; index < 92; index += 1) {
+      const x = (index * 83.173 + 17.4) % 238 + 10;
+      const y = (index * 47.619 + 31.8) % 238 + 10;
+      const radius = 0.42 + ((index * 17) % 13) / 9;
+      const star = make("circle", {
+        cx: x.toFixed(2),
+        cy: y.toFixed(2),
+        r: radius.toFixed(2),
+        fill: starColors[index % starColors.length],
+        opacity: (0.28 + (index % 5) * 0.12).toFixed(2)
+      });
+      star.dataset.baseOpacity = star.getAttribute("opacity");
+      star.dataset.phase = String(index * 0.73);
+      stars.appendChild(star);
+    }
+
+    const sparkles = make("g", {
+      "clip-path": `url(#${clipId})`,
+      "pointer-events": "none",
+      opacity: "0.9"
+    });
+    for (let index = 0; index < 12; index += 1) {
+      const x = (index * 127.17 + 38.2) % 204 + 28;
+      const y = (index * 71.43 + 52.7) % 184 + 28;
+      const size = 2.3 + (index % 3) * 0.8;
+      const sparkle = make("path", {
+        d: `M${x.toFixed(2)} ${(y - size * 2.7).toFixed(2)} L${(x + size * 0.62).toFixed(2)} ${(y - size * 0.62).toFixed(2)} L${(x + size * 2.7).toFixed(2)} ${y.toFixed(2)} L${(x + size * 0.62).toFixed(2)} ${(y + size * 0.62).toFixed(2)} L${x.toFixed(2)} ${(y + size * 2.7).toFixed(2)} L${(x - size * 0.62).toFixed(2)} ${(y + size * 0.62).toFixed(2)} L${(x - size * 2.7).toFixed(2)} ${y.toFixed(2)} L${(x - size * 0.62).toFixed(2)} ${(y - size * 0.62).toFixed(2)} Z`,
+        fill: starColors[(index + 1) % starColors.length],
+        opacity: (0.34 + (index % 4) * 0.12).toFixed(2)
+      });
+      sparkle.dataset.baseOpacity = sparkle.getAttribute("opacity");
+      sparkle.dataset.phase = String(1.3 + index * 0.91);
+      sparkles.appendChild(sparkle);
+    }
+
+    const firstOverlay = target.group.children[1] || null;
+    target.group.insertBefore(glowBody, firstOverlay);
+    target.group.insertBefore(overlay, firstOverlay);
+    target.group.insertBefore(stars, firstOverlay);
+    target.group.insertBefore(sparkles, firstOverlay);
+
+    let animationFrame = 0;
+    let lastVisualFrame = 0;
+    let lastBodyPath = target.body.getAttribute("d");
+    const startedAt = performance.now();
+    const animate = (now) => {
+      animationFrame = window.requestAnimationFrame(animate);
+      if (!reduceMotion && lastVisualFrame && now - lastVisualFrame < 33) {
+        return;
+      }
+      lastVisualFrame = now;
+      const elapsed = (now - startedAt) / 1000;
+      if (target.body.getAttribute("d") !== lastBodyPath) {
+        lastBodyPath = target.body.getAttribute("d");
+        glowBody.setAttribute("d", lastBodyPath);
+      }
+      if (!reduceMotion) {
+        bodyGradient.setAttribute("gradientTransform", `rotate(${(18 + elapsed * 5.2).toFixed(2)} 0.5 0.5)`);
+        overlay.setAttribute("transform", `rotate(${(elapsed * 4.2).toFixed(2)} 114 114)`);
+        for (const star of [...stars.children, ...sparkles.children]) {
+          const base = Number(star.dataset.baseOpacity || 0.5);
+          const phase = Number(star.dataset.phase || 0);
+          star.setAttribute("opacity", (base * (0.72 + 0.28 * Math.sin(elapsed * 2.1 + phase))).toFixed(3));
+        }
+      }
+    };
+    animationFrame = window.requestAnimationFrame(animate);
+
+    return {
+      destroy() {
+        window.cancelAnimationFrame(animationFrame);
+        glowBody.remove();
+        overlay.remove();
+        stars.remove();
+        sparkles.remove();
+        bodyGradient.remove();
+        glowGradient.remove();
+        ribbonGradient.remove();
+        target.body.setAttribute("fill", "var(--fg, #000)");
+      }
+    };
+  }
+
+  const cosmicBodyVisual = createCosmicBodyVisual(character, reducedMotion);
+
   let currentRawState = "spawning";
   let settleTimer = null;
 
@@ -213,6 +417,7 @@
     stage.removeEventListener("pointermove", handlePointerMove);
     stage.removeEventListener("pointerup", handlePointerUp);
     stage.removeEventListener("pointercancel", handlePointerUp);
+    cosmicBodyVisual?.destroy();
     character.destroy();
   }
 
