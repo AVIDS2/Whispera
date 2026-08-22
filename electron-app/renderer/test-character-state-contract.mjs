@@ -54,3 +54,9 @@ test("cosmic character skin stays an additive visual layer", async () => {
   assert.match(adapterSource, /cosmicBodyVisual\?\.destroy\(\)/);
   assert.match(adapterSource, /requestAnimationFrame\(animate\)/);
 });
+
+test("native character gaze follows the pointer without adding a voice-path handler", async () => {
+  const adapterSource = await read("character-scene.js");
+  assert.match(adapterSource, /followPointer:\s*true/);
+  assert.match(adapterSource, /stage\.addEventListener\("pointerdown"/);
+});

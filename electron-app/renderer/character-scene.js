@@ -123,7 +123,7 @@
     color: "black",
     scheme: "light",
     loginWrap: true,
-    followPointer: false,
+    followPointer: true,
     reduceMotion: reducedMotion
   });
   character.setInk("#111111");
