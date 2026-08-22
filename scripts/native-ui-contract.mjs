@@ -5,10 +5,15 @@ import { resolve } from "node:path";
 const root = resolve(import.meta.dirname, "..");
 const html = await readFile(resolve(root, "electron-app", "renderer", "index.html"), "utf8");
 const app = await readFile(resolve(root, "electron-app", "renderer", "app.js"), "utf8");
+const styles = await readFile(resolve(root, "electron-app", "renderer", "styles.css"), "utf8");
 const preload = await readFile(resolve(root, "electron-app", "preload.js"), "utf8");
 const main = await readFile(resolve(root, "electron-app", "main.js"), "utf8");
 
 const withoutComments = html.replace(/<!--[\s\S]*?-->/g, "");
+assert.doesNotMatch(withoutComments, /id=["']pingBtn["']/, "dead Ping control must not return as a visible native button");
+assert.match(styles, /Native desktop shell refinement/, "native renderer shell refinement layer is missing");
+assert.match(styles, /grid-template-columns:\s*repeat\(2, minmax\(0, 1fr\)\)/, "resource surface must keep its responsive grid");
+assert.match(styles, /\.text-composer[\s\S]*?transform:\s*none/, "composer must not depend on a fixed horizontal transform");
 const buttonTags = [...withoutComments.matchAll(/<button\b[^>]*>/gi)].map((match) => match[0]);
 const buttonIds = buttonTags
   .map((tag) => tag.match(/\bid="([^"]+)"/i)?.[1])

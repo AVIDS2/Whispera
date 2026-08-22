@@ -23,9 +23,9 @@
           <div class="stage-pill header-stage" id="assistantStage">回应 · 空闲</div>
         </div>
         <div class="status-pill status-pill--idle" id="backendState">服务未启动</div>
-        <button class="win-btn" id="minBtn" type="button" aria-label="最小化"><span class="material-symbols-rounded" aria-hidden="true">remove</span></button>
-        <button class="win-btn" id="maxBtn" type="button" aria-label="最大化"><span class="material-symbols-rounded" aria-hidden="true">crop_square</span></button>
-        <button class="win-btn win-btn--danger" id="closeBtn" type="button" aria-label="关闭"><span class="material-symbols-rounded" aria-hidden="true">close</span></button>
+        <button class="win-btn" id="minBtn" type="button" aria-label="最小化" title="最小化"><span class="material-symbols-rounded" aria-hidden="true">remove</span></button>
+        <button class="win-btn" id="maxBtn" type="button" aria-label="最大化" title="最大化"><span class="material-symbols-rounded" aria-hidden="true">crop_square</span></button>
+        <button class="win-btn win-btn--danger" id="closeBtn" type="button" aria-label="关闭窗口" title="关闭窗口"><span class="material-symbols-rounded" aria-hidden="true">close</span></button>
       </div>
     </header>
 
@@ -207,8 +207,6 @@
               <h2>服务状态</h2>
             </div>
 
-            <!-- <button class="ghost-btn compact-btn" id="pingBtn" type="button">Ping Backend</button> -->
-
             <dl class="kv">
               <div>
                 <dt>语音 HTTP</dt>
@@ -314,13 +312,13 @@
         <div class="conversation__scroll" id="conversationScroll"></div>
         <div class="conversation__actions">
           <div class="call-controls" aria-label="语音会话控制">
-            <button class="call-btn call-btn--start" id="connectBtn" type="button" aria-label="开始语音会话">
+            <button class="call-btn call-btn--start" id="connectBtn" type="button" aria-label="开始语音会话" title="开始语音会话">
               <span class="call-btn__icon material-symbols-rounded" aria-hidden="true">mic</span>
             </button>
-            <button class="call-btn call-btn--stop" id="disconnectBtn" type="button" aria-label="停止语音会话" disabled>
+            <button class="call-btn call-btn--stop" id="disconnectBtn" type="button" aria-label="停止语音会话" title="停止语音会话" disabled>
               <span class="call-btn__icon material-symbols-rounded" aria-hidden="true">call_end</span>
             </button>
-            <button class="call-btn call-btn--clear" id="clearContextBtn" type="button" aria-label="清空当前对话" disabled>
+            <button class="call-btn call-btn--clear" id="clearContextBtn" type="button" aria-label="清空当前对话" title="清空当前对话" disabled>
               <span class="call-btn__icon material-symbols-rounded" aria-hidden="true">cleaning_services</span>
             </button>
           </div>

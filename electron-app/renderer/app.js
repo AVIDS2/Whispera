@@ -2,7 +2,6 @@ const els = {
   minBtn: document.getElementById("minBtn"),
   maxBtn: document.getElementById("maxBtn"),
   closeBtn: document.getElementById("closeBtn"),
-  pingBtn: document.getElementById("pingBtn"),
   connectBtn: document.getElementById("connectBtn"),
   disconnectBtn: document.getElementById("disconnectBtn"),
   clearContextBtn: document.getElementById("clearContextBtn"),
@@ -2173,32 +2172,6 @@ async function bootstrap() {
   renderStandbyState(false);
 }
 
-async function pingBackend() {
-  if (!state.backend.httpBase) {
-    setBackendState("Backend Not Configured", "warn");
-    return;
-  }
-
-  setBackendState("Checking Backend", "warn");
-  setOrbMode("", "正在检查语音服务…");
-
-  try {
-    const res = await fetch(`${state.backend.httpBase}/health`);
-    if (!res.ok) {
-      throw new Error(`HTTP ${res.status}`);
-    }
-    const data = await res.json();
-    appendLog("health.ok", data);
-    setBackendState("Backend Reachable", "ok");
-    setOrbMode("live", "语音服务可用，可以打开实时通道。");
-    void refreshLoraCatalog().catch((error) => appendLog("tts.lora.catalog_error", String(error)));
-  } catch (error) {
-    appendLog("health.error", String(error));
-    setBackendState("Backend Offline", "warn");
-    setOrbMode("", "服务检查失败，请先启动语音服务。");
-  }
-}
-
 function handleRealtimeMessage(message) {
   appendLog(message.type || "message", message);
 
@@ -2644,7 +2617,6 @@ async function startAutomaticVoiceSession() {
 els.minBtn.addEventListener("click", () => window.desktopWindow.minimize());
 els.maxBtn.addEventListener("click", () => window.desktopWindow.toggleMaximize());
 els.closeBtn.addEventListener("click", () => window.desktopWindow.close());
-// els.pingBtn.addEventListener("click", () => void pingBackend());
 els.detectResourcesBtn.addEventListener("click", () => void detectResources());
 els.connectBtn.addEventListener("click", connectRealtime);
 els.disconnectBtn.addEventListener("click", () => void disconnectRealtime());
