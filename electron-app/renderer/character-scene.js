@@ -157,12 +157,14 @@
       gradientTransform: "rotate(18 0.5 0.5)"
     });
     [
-      ["0", "#ffcc73", "0.98"],
-      ["0.16", "#ff5ebc", "0.95"],
-      ["0.38", "#8056ff", "0.98"],
-      ["0.58", "#23c9d6", "0.98"],
-      ["0.78", "#2465c5", "0.98"],
-      ["1", "#101e47", "1"]
+      ["0", "#0b102b", "1"],
+      ["0.14", "#30144f", "0.98"],
+      ["0.28", "#741a78", "0.96"],
+      ["0.43", "#1b3384", "0.98"],
+      ["0.58", "#087982", "0.96"],
+      ["0.72", "#25206d", "0.98"],
+      ["0.86", "#71205f", "0.96"],
+      ["1", "#070c24", "1"]
     ].forEach(([offset, color, opacity]) => {
       bodyGradient.appendChild(make("stop", {
         offset,
@@ -179,9 +181,9 @@
       gradientUnits: "objectBoundingBox"
     });
     [
-      ["0", "#fff6d8", "0.7"],
-      ["0.28", "#ff9dca", "0.24"],
-      ["0.7", "#4b7fff", "0.08"],
+      ["0", "#d8f6ff", "0.25"],
+      ["0.28", "#ec76d1", "0.14"],
+      ["0.7", "#377dff", "0.045"],
       ["1", "#10204b", "0"]
     ].forEach(([offset, color, opacity]) => {
       glowGradient.appendChild(make("stop", {
@@ -322,19 +324,19 @@
         glowBody.setAttribute("d", lastBodyPath);
       }
       if (!reduceMotion) {
-        bodyGradient.setAttribute("gradientTransform", `rotate(${(18 + elapsed * 5.2).toFixed(2)} 0.5 0.5)`);
-        overlay.setAttribute("transform", `rotate(${(elapsed * 8.5).toFixed(2)} 114 114) translate(${(Math.sin(elapsed * 0.72) * 8).toFixed(2)} ${(Math.cos(elapsed * 0.6) * 5).toFixed(2)})`);
-        flare.setAttribute("transform", `rotate(${(elapsed * -17).toFixed(2)} 114 114) scale(${(1 + Math.sin(elapsed * 1.6) * 0.16).toFixed(3)} 1)`);
+        bodyGradient.setAttribute("gradientTransform", `rotate(${(18 + elapsed * 13.5).toFixed(2)} 0.5 0.5)`);
+        overlay.setAttribute("transform", `rotate(${(elapsed * 18).toFixed(2)} 114 114) translate(${(Math.sin(elapsed * 1.4) * 10).toFixed(2)} ${(Math.cos(elapsed * 1.16) * 7).toFixed(2)})`);
+        flare.setAttribute("transform", `rotate(${(elapsed * -32).toFixed(2)} 114 114) scale(${(1 + Math.sin(elapsed * 3.1) * 0.18).toFixed(3)} 1)`);
         ribbons.forEach((ribbon, index) => {
-          ribbon.setAttribute("stroke-dashoffset", `${(-elapsed * (26 + index * 11)).toFixed(2)}`);
-          ribbon.setAttribute("opacity", (0.3 + 0.18 * Math.sin(elapsed * 1.3 + index)).toFixed(3));
+          ribbon.setAttribute("stroke-dashoffset", `${(-elapsed * (46 + index * 18)).toFixed(2)}`);
+          ribbon.setAttribute("opacity", (0.32 + 0.2 * Math.sin(elapsed * 2.2 + index * 0.9)).toFixed(3));
         });
-        stars.setAttribute("transform", `rotate(${(elapsed * 2.8).toFixed(2)} 114 114)`);
-        sparkles.setAttribute("transform", `rotate(${(elapsed * -4.8).toFixed(2)} 114 114)`);
+        stars.setAttribute("transform", `rotate(${(elapsed * 6.2).toFixed(2)} 114 114)`);
+        sparkles.setAttribute("transform", `rotate(${(elapsed * -10.5).toFixed(2)} 114 114)`);
         for (const star of [...stars.children, ...sparkles.children]) {
           const base = Number(star.dataset.baseOpacity || 0.5);
           const phase = Number(star.dataset.phase || 0);
-          star.setAttribute("opacity", (base * (0.72 + 0.28 * Math.sin(elapsed * 2.1 + phase))).toFixed(3));
+          star.setAttribute("opacity", (base * (0.68 + 0.32 * Math.sin(elapsed * 4.2 + phase))).toFixed(3));
         }
       }
     };
