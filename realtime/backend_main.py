@@ -4,6 +4,7 @@ import argparse
 import asyncio
 import base64
 import contextlib
+from collections import deque
 import json
 from math import ceil
 import os
@@ -19,7 +20,7 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 from concurrent.futures import ThreadPoolExecutor
-from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
 
 from .asr_service import ASRRuntimeConfig, FunAsrService
 from .echo_canceller import EchoCancellationConfig, create_echo_canceller
@@ -297,6 +298,9 @@ class RealtimeRuntime:
         self.tts_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="tts")
         self.sleeping = False
         self.tts_voice_override: str | None = None
+        # The HTTP control plane only enqueues into these loop-local websocket
+        # queues. It never writes to a socket or touches the audio pipeline.
+        self.realtime_connections: dict[str, asyncio.Queue[Any]] = {}
         self.wake_word: WakeWordDetector | None = None
         self.wake_word_error: str | None = None
         if config.wake_word_enabled:
@@ -366,6 +370,37 @@ def _decode_pcm16(audio_bytes: bytes) -> np.ndarray:
 def _clean_text(value: Any) -> str | None:
     text = str(value or "").strip()
     return text or None
+
+
+def _enqueue_assistant_speak(
+    connections: dict[str, asyncio.Queue[Any]],
+    text: str,
+    source: str,
+    task_id: str,
+    session_id: str | None = None,
+) -> int:
+    """Enqueue a proactive assistant utterance without creating a user turn."""
+
+    targets = (
+        {session_id: connections.get(session_id)}
+        if session_id
+        else dict(connections)
+    )
+    recipients = 0
+    for target_id, connection_queue in targets.items():
+        if connection_queue is None:
+            continue
+        connection_queue.put_nowait(
+            {
+                "type": "assistant.speak",
+                "text": text,
+                "source": source,
+                "task_id": task_id,
+                "session_id": target_id,
+            }
+        )
+        recipients += 1
+    return recipients
 
 
 def _is_usable_transcript(value: str) -> bool:
@@ -510,6 +545,37 @@ def create_app(config: RealtimeAppConfig | None = None):
         runtime.wake()
         return {"ok": True, "sleeping": False, "wake_word_phrase": config.wake_word_phrase}
 
+    @app.post("/control/assistant/speak")
+    async def control_assistant_speak(request: Request, payload: dict[str, Any] | None = None):
+        # This is intentionally a loopback-only control plane. The bridge lives
+        # on the same machine and must not expose an arbitrary speech endpoint
+        # to the LAN.
+        client_host = request.client.host if request.client is not None else None
+        if client_host not in {"127.0.0.1", "::1", "localhost"}:
+            raise HTTPException(status_code=403, detail="assistant speak control is loopback-only")
+        body = payload or {}
+        text = _clean_text(body.get("text"))
+        if not text:
+            raise HTTPException(status_code=400, detail="text must be a non-empty string")
+        source = (_clean_text(body.get("source")) or "external")[:64]
+        task_id = (_clean_text(body.get("task_id")) or f"speak-{uuid.uuid4().hex[:8]}")[:128]
+        session_id = _clean_text(body.get("session_id"))
+        recipient_count = _enqueue_assistant_speak(
+            runtime.realtime_connections,
+            text,
+            source,
+            task_id,
+            session_id=session_id,
+        )
+        return {
+            "ok": True,
+            "queued": recipient_count > 0,
+            "recipient_count": recipient_count,
+            "task_id": task_id,
+            "source": source,
+            "session_id": session_id,
+        }
+
     @app.post("/control/tts/voice")
     async def control_tts_voice(payload: dict[str, Any]):
         try:
@@ -576,6 +642,7 @@ def create_app(config: RealtimeAppConfig | None = None):
         send_lock = asyncio.Lock()
         queue: asyncio.Queue[Any] = asyncio.Queue()
         session_id = f"session-{uuid.uuid4().hex[:8]}"
+        runtime.realtime_connections[session_id] = queue
         state = RealtimeSessionState(session_id=session_id)
         vad_session = RealtimeSession(
             config.vad_path,
@@ -603,6 +670,7 @@ def create_app(config: RealtimeAppConfig | None = None):
             }
         )
         active_task: asyncio.Task | None = None
+        pending_proactive: deque[dict[str, Any]] = deque()
         interrupt_event = asyncio.Event()
         session_tts_options = TTSRequestOptions()
         turn_capture = TurnCaptureRecorder(
@@ -646,11 +714,47 @@ def create_app(config: RealtimeAppConfig | None = None):
                     exc,
                 )
 
+        def track_active_task(task: asyncio.Task) -> asyncio.Task:
+            """Wake the websocket loop so queued proactive speech can drain."""
+
+            def on_done(_completed: asyncio.Task) -> None:
+                if not websocket.client_state.name == "DISCONNECTED":
+                    queue.put_nowait({"type": "assistant.proactive.drain"})
+
+            task.add_done_callback(on_done)
+            return task
+
+        def start_next_proactive_if_idle() -> bool:
+            nonlocal active_task
+            if active_task is not None and not active_task.done():
+                return False
+            # A user speech turn has priority over queued proactive narration.
+            if vad_session.speaking or not pending_proactive:
+                return False
+            message = pending_proactive.popleft()
+            proactive_task_id = str(message.get("task_id") or f"speak-{uuid.uuid4().hex[:8]}")
+            active_task = track_active_task(
+                asyncio.create_task(
+                    run_text_request(
+                        "",
+                        turn_id=proactive_task_id,
+                        tts_options=session_tts_options,
+                        proactive_text=str(message["text"]),
+                        proactive_source=str(message.get("source") or "external")[:64],
+                        proactive_task_id=proactive_task_id,
+                    )
+                )
+            )
+            return True
+
         async def run_text_request(
             user_text: str,
             turn_id: str | None = None,
             tts_options: TTSRequestOptions | None = None,
             turn_timing: dict[str, float | None] | None = None,
+            proactive_text: str | None = None,
+            proactive_source: str | None = None,
+            proactive_task_id: str | None = None,
         ) -> None:
             stream = None
             full_text = ""
@@ -879,8 +983,41 @@ def create_app(config: RealtimeAppConfig | None = None):
                         tts_queue.task_done()
 
             tts_task = asyncio.create_task(run_tts_worker())
-            await send_json({"type": "assistant.started", "request_id": request_id, "turn_id": turn_id})
+            assistant_metadata = {
+                "source": proactive_source,
+                "task_id": proactive_task_id,
+            } if proactive_text is not None else {}
+            await send_json({"type": "assistant.started", "request_id": request_id, "turn_id": turn_id, **assistant_metadata})
             try:
+                if proactive_text is not None:
+                    full_text = proactive_text
+                    await send_json(
+                        {
+                            "type": "assistant.delta",
+                            "request_id": request_id,
+                            "turn_id": turn_id,
+                            "text": proactive_text,
+                            **assistant_metadata,
+                        }
+                    )
+                    for chunk in segmenter.feed(proactive_text):
+                        await tts_queue.put(chunk)
+                    final_tts_chunk = segmenter.flush()
+                    if final_tts_chunk:
+                        await tts_queue.put(final_tts_chunk)
+                    await tts_queue.put(None)
+                    await tts_task
+                    await send_json(
+                        {
+                            "type": "assistant.completed",
+                            "request_id": request_id,
+                            "turn_id": turn_id,
+                            "interrupted": interrupt_event.is_set(),
+                            "text": full_text,
+                            **assistant_metadata,
+                        }
+                    )
+                    return
                 memory_context = ""
                 if runtime.memory.available:
                     timing["memory_search_started_at"] = perf_counter()
@@ -1245,6 +1382,7 @@ def create_app(config: RealtimeAppConfig | None = None):
                     active_task = asyncio.create_task(
                         run_audio_turn(samples, vad_timing=vad_timing, tts_options=session_tts_options)
                     )
+                    active_task = track_active_task(active_task)
                     continue
 
                 if not isinstance(message, dict):
@@ -1256,6 +1394,43 @@ def create_app(config: RealtimeAppConfig | None = None):
                 if message_type == "socket.closed":
                     break
 
+                if message_type == "assistant.speak":
+                    speak_text = _clean_text(message.get("text"))
+                    if not speak_text:
+                        await send_json({"type": "assistant.speak.error", "message": "text must be a non-empty string"})
+                        continue
+                    if active_task is not None and not active_task.done():
+                        pending_proactive.append(
+                            {
+                                "text": speak_text,
+                                "source": str(message.get("source") or "external")[:64],
+                                "task_id": str(message.get("task_id") or f"speak-{uuid.uuid4().hex[:8]}"),
+                            }
+                        )
+                        await send_json(
+                            {
+                                "type": "assistant.speak.queued",
+                                "task_id": pending_proactive[-1]["task_id"],
+                                "source": pending_proactive[-1]["source"],
+                                "queue_depth": len(pending_proactive),
+                                "reason": "active_turn",
+                            }
+                        )
+                        continue
+                    pending_proactive.append(
+                        {
+                            "text": speak_text,
+                            "source": str(message.get("source") or "external")[:64],
+                            "task_id": str(message.get("task_id") or f"speak-{uuid.uuid4().hex[:8]}"),
+                        }
+                    )
+                    start_next_proactive_if_idle()
+                    continue
+
+                if message_type == "assistant.proactive.drain":
+                    start_next_proactive_if_idle()
+                    continue
+
                 if message_type == "ping":
                     await send_json({"type": "pong", "session_id": session_id})
                     continue
@@ -1263,9 +1438,11 @@ def create_app(config: RealtimeAppConfig | None = None):
                 if message_type == "session.start":
                     requested = str(message.get("session_id") or "").strip()
                     if requested:
+                        runtime.realtime_connections.pop(session_id, None)
                         session_id = requested
                         state.session_id = requested
                         turn_capture.set_session_id(requested)
+                        runtime.realtime_connections[session_id] = queue
                     session_tts_options = _build_tts_options(message, session_tts_options)
                     turn_capture.set_enabled(_bool_flag(message.get("logging_enabled"), config.debug_turns))
                     await send_json({"type": "session.ready", "session_id": session_id, "state": "ready"})
@@ -1382,12 +1559,14 @@ def create_app(config: RealtimeAppConfig | None = None):
                         await send_json({"type": "error", "message": "assistant request is still running"})
                         continue
                     request_options = _build_tts_options(message, session_tts_options)
-                    active_task = asyncio.create_task(run_text_request(text, tts_options=request_options))
+                    active_task = track_active_task(asyncio.create_task(run_text_request(text, tts_options=request_options)))
                     continue
 
                 await send_json({"type": "error", "message": f"unsupported message type: {message_type}"})
                 continue
         finally:
+            if runtime.realtime_connections.get(session_id) is queue:
+                runtime.realtime_connections.pop(session_id, None)
             interrupt_event.set()
             if active_task is not None:
                 active_task.cancel()

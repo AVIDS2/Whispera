@@ -39,6 +39,9 @@ const els = {
   logCaptureHint: document.getElementById("logCaptureHint"),
   openServiceLogsBtn: document.getElementById("openServiceLogsBtn"),
   extensionCatalog: document.getElementById("extensionCatalog"),
+  backgroundTasks: document.getElementById("backgroundTasks"),
+  backgroundTaskList: document.getElementById("backgroundTaskList"),
+  taskConnectionState: document.getElementById("taskConnectionState"),
   llmModeLocalBtn: document.getElementById("llmModeLocalBtn"),
   llmModeApiBtn: document.getElementById("llmModeApiBtn"),
   llmLocalPanel: document.getElementById("llmLocalPanel"),
@@ -157,6 +160,12 @@ const state = {
   },
   resourceStatus: null,
   extensionCatalog: null,
+  tasks: [],
+  taskEventAbortController: null,
+  taskReconnectTimer: null,
+  taskReconnectAttempt: 0,
+  taskStreamGeneration: 0,
+  taskEventBridgeUrl: "",
   logFilter: "important",
   logEntries: [],
   lastVadLog: null,
@@ -1376,6 +1385,244 @@ function extensionFetch(path, options = {}) {
   });
 }
 
+const TASK_STATUS_LABELS = {
+  queued: "排队中",
+  running: "执行中",
+  completed: "已完成",
+  failed: "失败",
+  cancelled: "已取消",
+  interrupted: "已中断"
+};
+const TASK_CANCELABLE_STATUSES = new Set(["queued", "running"]);
+const MAX_RENDERED_TASKS = 24;
+
+function sortBackgroundTasks(tasks) {
+  return [...tasks].sort((left, right) => {
+    const leftTime = Date.parse(taskField(left, "updatedAt", "updated_at", "createdAt", "created_at")) || 0;
+    const rightTime = Date.parse(taskField(right, "updatedAt", "updated_at", "createdAt", "created_at")) || 0;
+    return rightTime - leftTime;
+  });
+}
+
+function formatTaskTime(value) {
+  const timestamp = Date.parse(value || "");
+  if (!Number.isFinite(timestamp)) return "刚刚";
+  return new Intl.DateTimeFormat("zh-CN", { hour: "2-digit", minute: "2-digit" }).format(timestamp);
+}
+
+function setTaskConnectionState(tone, label) {
+  if (!els.taskConnectionState) return;
+  els.taskConnectionState.className = `task-connection-badge task-connection-badge--${tone}`;
+  els.taskConnectionState.textContent = label;
+}
+
+function normalizeTaskRecord(raw) {
+  const task = raw && typeof raw === "object" && raw.task && typeof raw.task === "object"
+    ? raw.task
+    : raw;
+  if (!task || typeof task !== "object") return null;
+  const id = String(task.id || task.taskId || task.task_id || "").trim();
+  if (!id) return null;
+  return { ...task, id };
+}
+
+function taskField(task, ...names) {
+  for (const name of names) {
+    const value = task?.[name];
+    if (value !== undefined && value !== null && String(value).trim()) return String(value).trim();
+  }
+  return "";
+}
+
+function taskProgressDetails(task) {
+  const progress = task?.progress && typeof task.progress === "object" ? task.progress : {};
+  const toolName = taskField(progress, "toolName", "tool_name") || taskField(task, "progressToolName", "progress_tool_name");
+  const message = taskField(progress, "message", "text", "summary") || taskField(task, "progressMessage", "progress_message");
+  const rawPercent = progress.percent ?? progress.progress ?? task.percent;
+  const percent = Number(rawPercent);
+  return {
+    toolName,
+    message,
+    percent: Number.isFinite(percent) && percent >= 0 && percent <= 100 ? Math.round(percent) : null
+  };
+}
+
+function renderBackgroundTasks() {
+  if (!els.backgroundTaskList) return;
+  const tasks = state.tasks.slice(0, MAX_RENDERED_TASKS);
+  els.backgroundTaskList.replaceChildren();
+  if (!tasks.length) {
+    els.backgroundTaskList.innerHTML = '<div class="task-empty-state"><span class="material-symbols-rounded" aria-hidden="true">hourglass_empty</span><span>暂无后台任务</span></div>';
+    return;
+  }
+  for (const task of tasks) {
+    const statusValue = taskField(task, "status", "state").toLowerCase();
+    const status = TASK_STATUS_LABELS[statusValue] ? statusValue : "queued";
+    const progress = taskProgressDetails(task);
+    const agent = taskField(task, "agent", "agentName", "agent_name") || "Pi Agent";
+    const summary = taskField(task, "summary", "title", "task", "prompt") || "后台任务";
+    const updatedAt = taskField(task, "updatedAt", "updated_at", "createdAt", "created_at");
+    const card = document.createElement("article");
+    card.className = `background-task background-task--${escapeHtml(status)}`;
+    card.innerHTML = `
+      <div class="background-task__topline">
+        <span class="background-task__agent">${escapeHtml(agent)}</span>
+        <span class="background-task__status">${escapeHtml(TASK_STATUS_LABELS[status] || status)}</span>
+      </div>
+      <p class="background-task__summary">${escapeHtml(summary)}</p>
+      <div class="background-task__progress">
+        ${progress.toolName ? `<span class="background-task__tool">${escapeHtml(progress.toolName)}</span>` : ""}
+        <span class="background-task__message">${escapeHtml(progress.message || ({ completed: "任务已完成", failed: taskField(task, "error") || "任务失败", cancelled: "任务已取消", interrupted: "任务已中断" }[status] || "等待进度更新"))}</span>
+        ${progress.percent !== null ? `<span class="background-task__percent">${progress.percent}%</span>` : ""}
+      </div>
+      <div class="background-task__footer">
+        <time datetime="${escapeHtml(updatedAt)}">${escapeHtml(formatTaskTime(updatedAt))}</time>
+        ${TASK_CANCELABLE_STATUSES.has(status) ? `<button type="button" class="text-btn background-task__cancel" data-task-cancel="${escapeHtml(task.id)}" aria-label="取消后台任务">取消</button>` : ""}
+      </div>`;
+    els.backgroundTaskList.appendChild(card);
+  }
+}
+
+function upsertBackgroundTask(rawTask) {
+  const task = normalizeTaskRecord(rawTask);
+  if (!task) return;
+  const existingIndex = state.tasks.findIndex((item) => item.id === task.id);
+  if (existingIndex >= 0) {
+    state.tasks[existingIndex] = { ...state.tasks[existingIndex], ...task };
+  } else {
+    state.tasks.unshift(task);
+  }
+  state.tasks = sortBackgroundTasks(state.tasks).slice(0, MAX_RENDERED_TASKS);
+  renderBackgroundTasks();
+}
+
+function handleTaskEvent(event) {
+  if (!event || typeof event !== "object") return;
+  if (event.type === "task.snapshot") {
+    state.tasks = (Array.isArray(event.tasks) ? event.tasks : [])
+      .map(normalizeTaskRecord)
+      .filter(Boolean)
+      .sort((left, right) => (Date.parse(taskField(right, "updatedAt", "createdAt")) || 0) - (Date.parse(taskField(left, "updatedAt", "createdAt")) || 0))
+      .slice(0, MAX_RENDERED_TASKS);
+    renderBackgroundTasks();
+    return;
+  }
+  if (/^task\.(queued|started|progress|completed|failed|cancelled|interrupted)$/.test(String(event.type || ""))) {
+    upsertBackgroundTask(event.task);
+  }
+}
+
+function parseTaskSseBlock(block) {
+  const data = block.split(/\r?\n/)
+    .filter((line) => line.startsWith("data:"))
+    .map((line) => line.slice(5).trimStart())
+    .join("\n");
+  if (!data || data === "[DONE]") return null;
+  try {
+    return JSON.parse(data);
+  } catch (error) {
+    appendLog("tasks.sse_parse_error", String(error));
+    return null;
+  }
+}
+
+async function loadTaskSnapshot() {
+  if (!state.backend.bridgeUrl) return;
+  const sessionId = encodeURIComponent(getPersistentSessionId());
+  try {
+    const response = await extensionFetch(`/v1/sessions/${sessionId}/tasks`);
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    const payload = await response.json();
+    state.tasks = (Array.isArray(payload?.tasks) ? payload.tasks : [])
+      .map(normalizeTaskRecord)
+      .filter(Boolean)
+      .sort((left, right) => (Date.parse(taskField(right, "updatedAt", "createdAt")) || 0) - (Date.parse(taskField(left, "updatedAt", "createdAt")) || 0))
+      .slice(0, MAX_RENDERED_TASKS);
+    renderBackgroundTasks();
+  } catch (error) {
+    appendLog("tasks.snapshot_error", String(error));
+  }
+}
+
+function scheduleTaskReconnect() {
+  if (state.taskReconnectTimer || !state.backend.bridgeUrl) return;
+  const delay = Math.min(10_000, 1_000 * (2 ** Math.min(state.taskReconnectAttempt, 3)));
+  state.taskReconnectAttempt += 1;
+  state.taskReconnectTimer = window.setTimeout(() => {
+    state.taskReconnectTimer = null;
+    void connectTaskEvents();
+  }, delay);
+}
+
+async function connectTaskEvents() {
+  if (!state.backend.bridgeUrl) {
+    state.taskEventBridgeUrl = "";
+    state.taskEventAbortController?.abort();
+    setTaskConnectionState("unknown", "未连接");
+    return;
+  }
+  state.taskEventBridgeUrl = state.backend.bridgeUrl;
+  state.taskEventAbortController?.abort();
+  const controller = new AbortController();
+  state.taskEventAbortController = controller;
+  const generation = ++state.taskStreamGeneration;
+  setTaskConnectionState("pending", "连接中");
+  await loadTaskSnapshot();
+  const sessionId = encodeURIComponent(getPersistentSessionId());
+  try {
+    const response = await fetch(`${state.backend.bridgeUrl}/v1/sessions/${sessionId}/events`, {
+      headers: { Accept: "text/event-stream" },
+      signal: controller.signal
+    });
+    if (!response.ok || !response.body) throw new Error(`HTTP ${response.status}`);
+    setTaskConnectionState("ok", "实时同步");
+    state.taskReconnectAttempt = 0;
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    while (!controller.signal.aborted) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const blocks = buffer.split(/\r?\n\r?\n/);
+      buffer = blocks.pop() || "";
+      for (const block of blocks) {
+        const event = parseTaskSseBlock(block);
+        if (event) handleTaskEvent(event);
+      }
+    }
+    if (buffer.trim()) {
+      const event = parseTaskSseBlock(buffer);
+      if (event) handleTaskEvent(event);
+    }
+    if (!controller.signal.aborted) throw new Error("task event stream closed");
+  } catch (error) {
+    if (controller.signal.aborted) return;
+    setTaskConnectionState("unknown", "状态未知");
+    appendLog("tasks.sse_error", String(error));
+    scheduleTaskReconnect();
+  } finally {
+    if (state.taskStreamGeneration === generation) state.taskEventAbortController = null;
+  }
+}
+
+async function cancelBackgroundTask(taskId, button) {
+  if (!taskId || !state.backend.bridgeUrl) return;
+  if (button) button.disabled = true;
+  try {
+    const sessionId = encodeURIComponent(getPersistentSessionId());
+    const encodedTaskId = encodeURIComponent(taskId);
+    const response = await extensionFetch(`/v1/sessions/${sessionId}/tasks/${encodedTaskId}/cancel`, { method: "POST" });
+    const payload = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(payload?.error?.message || `HTTP ${response.status}`);
+    appendLog("tasks.cancel_requested", { task_id: taskId });
+    await loadTaskSnapshot();
+  } catch (error) {
+    appendLog("tasks.cancel_error", String(error));
+    if (button) button.disabled = false;
+  }
+}
+
 function renderExtensionCatalog(payload) {
   if (!els.extensionCatalog) return;
   const extensions = Array.isArray(payload?.extensions) ? payload.extensions : [];
@@ -1389,6 +1636,7 @@ function renderExtensionCatalog(payload) {
     set_assistant_standby: "待机 / 唤醒",
     show_assistant_expression: "角色状态",
     delegate_task: "后台任务",
+    cancel_task: "取消任务",
     youtube_media: "YouTube 视频",
     screen_snapshot: "查看屏幕",
     screen_state: "读取界面",
@@ -1915,6 +2163,7 @@ function setConnected(connected) {
 }
 
 function applyBackendConfig(backendConfig) {
+  const previousBridgeUrl = state.backend.bridgeUrl;
   state.backend = {
     ...state.backend,
     ...backendConfig,
@@ -1927,6 +2176,9 @@ function applyBackendConfig(backendConfig) {
   updateLlmApiDisplay();
   updateTtsStatus();
   renderStandbyState(state.sleeping);
+  if (state.backend.bridgeUrl && state.backend.bridgeUrl !== previousBridgeUrl) {
+    void connectTaskEvents();
+  }
 }
 
 function setServiceBusy(busy) {
@@ -2696,6 +2948,10 @@ els.extensionCatalog?.addEventListener("click", (event) => {
   }
   const control = event.target.closest("[data-music-action]");
   if (control && !control.disabled) void controlNeteaseMusic(control.dataset.musicAction);
+});
+els.backgroundTaskList?.addEventListener("click", (event) => {
+  const cancel = event.target.closest("[data-task-cancel]");
+  if (cancel) void cancelBackgroundTask(cancel.dataset.taskCancel, cancel);
 });
 els.extensionCatalog?.addEventListener("input", (event) => {
   const slider = event.target.closest("[data-music-volume]");

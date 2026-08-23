@@ -62,3 +62,21 @@ test("native character gaze follows the pointer without adding a voice-path hand
   assert.match(adapterSource, /window\.addEventListener\("mousemove", handleGazePointerMove, \{ passive: true, capture: true \}\)/);
   assert.match(adapterSource, /stage\.addEventListener\("pointerdown"/);
 });
+
+test("background task UI uses the independent bridge task stream contract", async () => {
+  const html = await read("index.html");
+  const appSource = await read("app.js");
+  const styles = await read("styles.css");
+  assert.match(html, /id="backgroundTasks"/);
+  assert.match(html, /id="backgroundTaskList"/);
+  assert.match(html, /id="taskConnectionState"/);
+  assert.match(appSource, /\/v1\/sessions\/\$\{sessionId\}\/tasks/);
+  assert.match(appSource, /\/v1\/sessions\/\$\{sessionId\}\/events/);
+  assert.match(appSource, /new AbortController\(\)/);
+  assert.match(appSource, /data-task-cancel/);
+  assert.match(appSource, /\/tasks\/\$\{encodedTaskId\}\/cancel/);
+  assert.match(appSource, /task\.snapshot/);
+  assert.ok(appSource.includes("task\\.(queued|started|progress|completed|failed|cancelled|interrupted)"));
+  assert.match(styles, /\.background-task-list/);
+  assert.match(styles, /@media \(max-width: 520px\)/);
+});

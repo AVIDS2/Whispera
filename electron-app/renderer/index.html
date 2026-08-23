@@ -206,6 +206,18 @@
               <span class="panel-badge panel-badge--live">外接能力</span>
             </div>
             <p class="tool-view__summary">这里只展示已经注册的外部能力。能力由 Pi 执行，面板不会创建额外会话，也不会阻塞语音链路。</p>
+            <section class="background-tasks" id="backgroundTasks" aria-labelledby="backgroundTasksTitle">
+              <div class="background-tasks__header">
+                <div>
+                  <p class="panel-kicker">Agent 工作台</p>
+                  <h3 id="backgroundTasksTitle">后台任务</h3>
+                </div>
+                <span class="task-connection-badge task-connection-badge--unknown" id="taskConnectionState">未连接</span>
+              </div>
+              <div class="background-task-list" id="backgroundTaskList" aria-live="polite">
+                <div class="task-empty-state"><span class="material-symbols-rounded" aria-hidden="true">hourglass_empty</span><span>暂无后台任务</span></div>
+              </div>
+            </section>
             <div class="extension-list" id="extensionCatalog" aria-live="polite">
               <div class="extension-loading"><span class="material-symbols-rounded" aria-hidden="true">sync</span>正在读取扩展状态…</div>
             </div>

@@ -2593,6 +2593,171 @@ span.send-btn__icon {
   font-size: 20px;
 }
 
+.background-tasks {
+  display: grid;
+  gap: 9px;
+  margin: 0 0 12px;
+  padding: 11px;
+  border: 1px solid var(--shell-line);
+  border-radius: 12px;
+  background: rgba(247, 242, 235, 0.68);
+}
+
+.background-tasks__header,
+.background-task__topline,
+.background-task__footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.background-tasks__header h3 {
+  margin: 2px 0 0;
+  color: var(--shell-ink);
+  font-size: 15px;
+}
+
+.task-connection-badge,
+.background-task__status {
+  display: inline-flex;
+  align-items: center;
+  min-height: 22px;
+  padding: 3px 8px;
+  border: 1px solid var(--shell-line);
+  border-radius: 999px;
+  color: var(--shell-muted);
+  font-size: 10px;
+  white-space: nowrap;
+}
+
+.task-connection-badge--ok,
+.background-task--completed .background-task__status {
+  border-color: rgba(86, 113, 80, 0.3);
+  background: var(--shell-primary-soft);
+  color: #3e5739;
+}
+
+.task-connection-badge--pending,
+.background-task--queued .background-task__status,
+.background-task--running .background-task__status {
+  border-color: rgba(180, 138, 87, 0.34);
+  background: var(--shell-warning-soft);
+  color: #765630;
+}
+
+.task-connection-badge--unknown,
+.background-task--failed .background-task__status,
+.background-task--cancelled .background-task__status,
+.background-task--interrupted .background-task__status {
+  border-color: rgba(168, 95, 88, 0.28);
+  background: var(--shell-error-soft);
+  color: #86504b;
+}
+
+.background-task-list {
+  display: grid;
+  gap: 7px;
+  max-height: min(330px, 42vh);
+  overflow-y: auto;
+}
+
+.background-task {
+  display: grid;
+  gap: 6px;
+  padding: 9px 10px;
+  border: 1px solid rgba(181, 164, 145, 0.42);
+  border-radius: 10px;
+  background: rgba(255, 253, 248, 0.82);
+}
+
+.background-task__agent,
+.background-task__tool {
+  color: var(--shell-muted);
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.background-task__summary {
+  margin: 0;
+  overflow: hidden;
+  color: var(--shell-ink);
+  font-size: 12px;
+  line-height: 1.35;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.background-task__progress {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  color: var(--shell-muted);
+  font-size: 10px;
+}
+
+.background-task__tool {
+  flex: 0 0 auto;
+  padding: 2px 5px;
+  border-radius: 5px;
+  background: rgba(224, 234, 219, 0.72);
+  color: #4d6848;
+}
+
+.background-task__message {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.background-task__percent {
+  margin-left: auto;
+  color: var(--shell-ink);
+  font-family: var(--mono);
+  font-size: 10px;
+}
+
+.background-task__footer {
+  color: var(--shell-subtle);
+  font-size: 10px;
+}
+
+.background-task__cancel {
+  min-height: 24px;
+  padding: 2px 7px;
+  color: #86504b;
+}
+
+.task-empty-state {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 42px;
+  color: var(--shell-subtle);
+  font-size: 11px;
+}
+
+.task-empty-state .material-symbols-rounded {
+  font-size: 17px;
+}
+
+@media (max-width: 520px) {
+  .background-tasks {
+    padding: 9px;
+  }
+
+  .background-task-list {
+    max-height: 260px;
+  }
+
+  .background-task__summary {
+    white-space: normal;
+  }
+}
+
 /* -------------------------------------------------------------------------- */
 /* Native desktop shell refinement                                            */
 /*                                                                            */
