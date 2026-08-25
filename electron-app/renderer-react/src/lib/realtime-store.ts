@@ -307,6 +307,8 @@ class RealtimeStore {
       socket.onclose = () => {
         if (this.ws !== socket) return
         this.ws = null
+        this.stopPlayback()
+        void this.releaseMicrophone()
         this.update({ connection: "offline", phase: "idle", micReady: false })
       }
     } catch (error) {
@@ -343,9 +345,11 @@ class RealtimeStore {
         this.update({ phase: "thinking", visualState: "thinking" })
         break
       case "assistant.delta":
+        if (!this.currentAssistantId) this.currentAssistantId = this.appendMessage("assistant", "", { streaming: true })
         this.updateMessage(this.currentAssistantId, { text: `${this.state.messages.find((item) => item.id === this.currentAssistantId)?.text || ""}${String(message.text || "")}` })
         break
       case "text":
+        if (!this.currentAssistantId) this.currentAssistantId = this.appendMessage("assistant", "", { streaming: true })
         this.updateMessage(this.currentAssistantId, { text: `${this.state.messages.find((item) => item.id === this.currentAssistantId)?.text || ""}${String(message.content || "")}` })
         break
       case "assistant.audio.start":
@@ -369,8 +373,11 @@ class RealtimeStore {
         this.update({ sleeping: false, phase: "listening", visualState: "waking" })
         break
       case "visual.state":
-        this.update({ visualState: String(message.mode || message.state || "idle") })
-        window.dispatchEvent(new CustomEvent("whispera:orb-state", { detail: message }))
+        {
+          const mode = String(message.mode || message.state || "idle")
+          this.update({ visualState: mode })
+          window.dispatchEvent(new CustomEvent("whispera:orb-state", { detail: { ...message, mode } }))
+        }
         break
       case "assistant.error":
       case "asr.error":
@@ -400,8 +407,12 @@ class RealtimeStore {
   }
 
   async setSleeping(sleeping: boolean) {
-    await window.desktopApp?.setVoiceSleeping?.(sleeping)
-    this.update({ sleeping, phase: sleeping ? "sleeping" : "listening", visualState: sleeping ? "sleeping" : "waking" })
+    try {
+      await window.desktopApp?.setVoiceSleeping?.(sleeping)
+      this.update({ sleeping, phase: sleeping ? "sleeping" : "listening", visualState: sleeping ? "sleeping" : "waking", error: "" })
+    } catch (error) {
+      this.update({ connection: "error", phase: "error", visualState: "error", error: String(error instanceof Error ? error.message : error) })
+    }
   }
 
   private async playChunk(data: string, sampleRate: number) {
