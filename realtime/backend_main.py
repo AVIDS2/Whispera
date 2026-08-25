@@ -138,6 +138,7 @@ class TurnTimingRecorder:
         "llm_first_text_to_first_segment_ms",
         "tts_request_to_first_audio_ms",
         "total_to_first_audio_ms",
+        "interrupt_ack_ms",
     )
 
     def __init__(self, path: str | Path):
@@ -146,7 +147,7 @@ class TurnTimingRecorder:
         self._recent: list[dict[str, Any]] = []
 
     def record(self, payload: dict[str, Any]) -> None:
-        if payload.get("stage") != "turn.first_audio_summary":
+        if payload.get("stage") not in {"turn.first_audio_summary", "interrupt.ack"}:
             return
         item = {"recorded_at": datetime.now(timezone.utc).isoformat(), **payload}
         with self._lock:
@@ -1344,9 +1345,19 @@ def create_app(config: RealtimeAppConfig | None = None):
                     await notify_vad()
                     if status == "interrupt":
                         if not interrupt_event.is_set():
+                            interrupt_detected_at = perf_counter()
                             interrupted_request_id = state.active_request_id
                             interrupt_event.set()
                             asyncio.create_task(abort_active_agent_turn(interrupted_request_id))
+                            interrupt_ack_at = perf_counter()
+                            runtime.timings.record(_log_turn_timing(
+                                session_id,
+                                interrupted_request_id,
+                                "interrupt.ack",
+                                event_at=interrupt_ack_at,
+                                interrupt_ack_ms=_elapsed_ms(interrupt_detected_at, interrupt_ack_at),
+                                interrupt_source="vad",
+                            ))
                             await send_json(
                                 {
                                     "type": "interrupt.ack",
@@ -1506,10 +1517,20 @@ def create_app(config: RealtimeAppConfig | None = None):
                     break
 
                 if message_type == "interrupt":
+                    interrupt_detected_at = perf_counter()
                     interrupted_request_id = state.active_request_id
                     interrupt_event.set()
                     vad_session.interrupt = True
                     asyncio.create_task(abort_active_agent_turn(interrupted_request_id))
+                    interrupt_ack_at = perf_counter()
+                    runtime.timings.record(_log_turn_timing(
+                        session_id,
+                        interrupted_request_id,
+                        "interrupt.ack",
+                        event_at=interrupt_ack_at,
+                        interrupt_ack_ms=_elapsed_ms(interrupt_detected_at, interrupt_ack_at),
+                        interrupt_source="client",
+                    ))
                     await send_json(
                         {
                             "type": "interrupt.ack",

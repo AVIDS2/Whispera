@@ -39,6 +39,13 @@ if (!hasSingleInstanceLock) {
   app.on("second-instance", () => {
     if (app.isReady()) {
       showMainWindow();
+      // The hidden supervisor may relaunch the shortcut after a managed voice
+      // child exits. Electron's single-instance lock keeps this process alive,
+      // so explicitly re-run the idempotent service start path here.
+      void startVoiceServices().catch((error) => {
+        console.error(`second-instance voice recovery failed: ${error.message}`);
+        sendServiceEvent("start.error", { message: error.message });
+      });
     }
   });
 }
