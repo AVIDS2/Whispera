@@ -9,8 +9,10 @@
   "scripts": {
     "dev": "electron .",
     "start": "electron .",
-    "pack": "node ./scripts/ensure_compiled_backend.js && electron-builder --dir",
-    "dist": "node ./scripts/ensure_compiled_backend.js && electron-builder --dir"
+    "build:react": "npm --prefix renderer-react run build",
+    "start:react": "node scripts/start_react.js",
+    "pack": "npm run build:react && node ./scripts/ensure_compiled_backend.js && electron-builder --dir",
+    "dist": "npm run build:react && node ./scripts/ensure_compiled_backend.js && electron-builder --dir"
   },
   "dependencies": {
     "material-symbols": "^0.46.0",
@@ -32,6 +34,7 @@
       "preload.js",
       "build/**/*",
       "renderer/**/*",
+      "renderer-react/dist/**/*",
       "package.json"
     ],
     "asar": true,

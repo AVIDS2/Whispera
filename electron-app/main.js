@@ -9,6 +9,8 @@ const LLAMA_HTTP_BASE = process.env.MINIMIND_LLM_BASE_URL || "http://127.0.0.1:8
 const JARVIS_BRIDGE_URL = process.env.MINIMIND_JARVIS_BRIDGE_URL || "";
 const JARVIS_BRIDGE_MODEL = process.env.MINIMIND_JARVIS_BRIDGE_MODEL || "mimo-v2.5";
 const JARVIS_WEB_URL = process.env.JARVIS_WEB_URL || "";
+const JARVIS_RENDERER = String(process.env.JARVIS_RENDERER || "legacy").trim().toLowerCase();
+const JARVIS_REACT_DEV_URL = process.env.JARVIS_REACT_DEV_URL || "";
 const disableHardwareGpu = /^(1|true|yes)$/i.test(process.env.JARVIS_DISABLE_GPU || "0");
 const MEMORY_ENABLED = !/^(0|false|no)$/i.test(process.env.MINIMIND_MEMORY_ENABLED || "0");
 const MEMORY_EMBEDDER_HTTP_BASE = process.env.MINIMIND_MEMORY_EMBEDDER_BASE_URL || "http://127.0.0.1:8081";
@@ -1327,6 +1329,21 @@ function getJarvisWebUrl() {
   }
 }
 
+function getReactRendererTarget() {
+  if (JARVIS_RENDERER !== "react") return null;
+  if (JARVIS_REACT_DEV_URL) {
+    try {
+      const url = new URL(JARVIS_REACT_DEV_URL);
+      const isLoopback = url.protocol === "http:" && (url.hostname === "127.0.0.1" || url.hostname === "localhost");
+      if (isLoopback) return { type: "url", value: url.toString() };
+    } catch (_) {
+      // Fall through to the packaged local build.
+    }
+  }
+  const indexPath = path.join(__dirname, "renderer-react", "dist", "index.html");
+  return pathExists(indexPath, "file") ? { type: "file", value: indexPath } : null;
+}
+
 async function setRealtimeSleeping(sleeping) {
   const route = sleeping ? "sleep" : "wake";
   const result = await postJson(`${backendEndpoint.origin}/control/${route}`, {}, 5000);
@@ -1361,6 +1378,13 @@ function createTray() {
 
 function createWindow() {
   const jarvisWebUrl = getJarvisWebUrl();
+  const reactRenderer = getReactRendererTarget();
+  if (JARVIS_RENDERER === "react" && !reactRenderer) {
+    writeElectronDiagnostic("renderer.react_unavailable", {
+      devUrl: Boolean(JARVIS_REACT_DEV_URL),
+      fallback: "legacy"
+    });
+  }
   mainWindow = new BrowserWindow({
     width: 1440,
     height: 920,
@@ -1457,6 +1481,10 @@ function createWindow() {
 
   if (jarvisWebUrl) {
     mainWindow.loadURL(jarvisWebUrl);
+  } else if (reactRenderer?.type === "url") {
+    mainWindow.loadURL(reactRenderer.value);
+  } else if (reactRenderer?.type === "file") {
+    mainWindow.loadFile(reactRenderer.value);
   } else {
     mainWindow.loadFile(path.join(__dirname, "renderer", "index.html"));
   }
