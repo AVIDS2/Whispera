@@ -1379,6 +1379,12 @@ function createTray() {
 function createWindow() {
   const jarvisWebUrl = getJarvisWebUrl();
   const reactRenderer = getReactRendererTarget();
+  writeElectronDiagnostic("renderer.target", {
+    renderer: JARVIS_RENDERER,
+    web: Boolean(jarvisWebUrl),
+    react: reactRenderer?.type || null,
+    path: reactRenderer?.value || jarvisWebUrl || path.join(__dirname, "renderer", "index.html")
+  });
   if (JARVIS_RENDERER === "react" && !reactRenderer) {
     writeElectronDiagnostic("renderer.react_unavailable", {
       devUrl: Boolean(JARVIS_REACT_DEV_URL),
