@@ -39,6 +39,13 @@ const els = {
   logCaptureHint: document.getElementById("logCaptureHint"),
   openServiceLogsBtn: document.getElementById("openServiceLogsBtn"),
   extensionCatalog: document.getElementById("extensionCatalog"),
+  sessionSelect: document.getElementById("sessionSelect"),
+  sessionNameInput: document.getElementById("sessionNameInput"),
+  sessionRenameBtn: document.getElementById("sessionRenameBtn"),
+  sessionNewBtn: document.getElementById("sessionNewBtn"),
+  sessionRebaseBtn: document.getElementById("sessionRebaseBtn"),
+  sessionManagerHint: document.getElementById("sessionManagerHint"),
+  sessionStateBadge: document.getElementById("sessionStateBadge"),
   backgroundTasks: document.getElementById("backgroundTasks"),
   backgroundTaskList: document.getElementById("backgroundTaskList"),
   taskConnectionState: document.getElementById("taskConnectionState"),
@@ -104,6 +111,14 @@ function getPersistentSessionId() {
   return sessionId;
 }
 
+function setPersistentSessionId(sessionId) {
+  const normalized = String(sessionId || "").trim();
+  if (!/^jarvis-[A-Za-z0-9._-]+$/.test(normalized)) throw new Error("无效的会话 ID");
+  window.localStorage.setItem(PERSISTENT_SESSION_STORAGE_KEY, normalized);
+  void window.desktopApp.setJarvisSessionId?.(normalized);
+  return normalized;
+}
+
 const state = {
   ws: null,
   micStream: null,
@@ -166,6 +181,7 @@ const state = {
   taskReconnectAttempt: 0,
   taskStreamGeneration: 0,
   taskEventBridgeUrl: "",
+  sessions: [],
   logFilter: "important",
   logEntries: [],
   lastVadLog: null,
@@ -190,6 +206,102 @@ const state = {
     overrideSource: ""
   }
 };
+
+function renderSessionOptions() {
+  if (!els.sessionSelect) return;
+  const selected = getPersistentSessionId();
+  els.sessionSelect.replaceChildren();
+  for (const session of state.sessions) {
+    const option = document.createElement("option");
+    option.value = session.sessionId;
+    option.textContent = session.sessionName || session.sessionId;
+    option.selected = session.sessionId === selected;
+    els.sessionSelect.appendChild(option);
+  }
+  if (!state.sessions.some((session) => session.sessionId === selected)) {
+    const option = document.createElement("option");
+    option.value = selected;
+    option.textContent = selected;
+    option.selected = true;
+    els.sessionSelect.appendChild(option);
+  }
+  enhanceNativeSelect(els.sessionSelect);
+}
+
+async function loadSessions() {
+  if (!state.backend.bridgeUrl || !els.sessionSelect) return;
+  try {
+    const response = await extensionFetch("/v1/sessions");
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    const payload = await response.json();
+    state.sessions = Array.isArray(payload?.sessions) ? payload.sessions : [];
+    renderSessionOptions();
+  } catch (error) {
+    if (els.sessionManagerHint) els.sessionManagerHint.textContent = `会话列表暂不可用：${String(error.message || error)}`;
+  }
+}
+
+async function switchPersistentSession(sessionId) {
+  const next = setPersistentSessionId(sessionId);
+  const wasVoice = isVoiceSessionActive();
+  clearPendingTextRequest();
+  if (state.ws) await closeRealtimeSocket();
+  clearConversation();
+  if (els.sessionManagerHint) els.sessionManagerHint.textContent = "已切换上下文，正在重新连接…";
+  if (wasVoice) await connectRealtime({ withMicrophone: true });
+  else if (state.backend.wsUrl) await connectRealtime({ withMicrophone: false });
+  void loadTaskSnapshot();
+  if (els.sessionManagerHint) els.sessionManagerHint.textContent = `当前会话：${next}`;
+}
+
+async function createPersistentSession() {
+  if (!state.backend.bridgeUrl) return;
+  try {
+    const response = await extensionFetch("/v1/sessions", { method: "POST" });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    const payload = await response.json();
+    await loadSessions();
+    await switchPersistentSession(payload.session.sessionId);
+  } catch (error) {
+    if (els.sessionManagerHint) els.sessionManagerHint.textContent = `新建会话失败：${String(error.message || error)}`;
+  }
+}
+
+async function renamePersistentSession() {
+  const name = String(els.sessionNameInput?.value || "").trim();
+  if (!name || !state.backend.bridgeUrl) return;
+  try {
+    const sessionId = encodeURIComponent(getPersistentSessionId());
+    const response = await extensionFetch(`/v1/sessions/${sessionId}`, {
+      method: "PATCH",
+      body: JSON.stringify({ name })
+    });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    els.sessionNameInput.value = "";
+    await loadSessions();
+    if (els.sessionManagerHint) els.sessionManagerHint.textContent = "会话名称已更新。";
+  } catch (error) {
+    if (els.sessionManagerHint) els.sessionManagerHint.textContent = `重命名失败：${String(error.message || error)}`;
+  }
+}
+
+async function rebasePersistentSession() {
+  if (!state.backend.bridgeUrl) return;
+  if (!window.confirm("这会保留旧会话文件，并为当前会话建立新的上下文根。继续吗？")) return;
+  try {
+    const wasVoice = isVoiceSessionActive();
+    const sessionId = encodeURIComponent(getPersistentSessionId());
+    const response = await extensionFetch(`/v1/sessions/${sessionId}/rebase`, { method: "POST" });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    if (state.ws) await closeRealtimeSocket();
+    clearConversation();
+    await loadSessions();
+    if (wasVoice) await connectRealtime({ withMicrophone: true });
+    if (els.sessionManagerHint) els.sessionManagerHint.textContent = "上下文已重建，旧会话已保留为归档文件。";
+  } catch (error) {
+    if (els.sessionManagerHint) els.sessionManagerHint.textContent = `重建上下文失败：${String(error.message || error)}`;
+  }
+}
 
 function setActiveToolPanel(panelName) {
   const nextPanel = state.activeToolPanel === panelName ? null : panelName;
@@ -1637,6 +1749,10 @@ function renderExtensionCatalog(payload) {
     show_assistant_expression: "角色状态",
     delegate_task: "后台任务",
     cancel_task: "取消任务",
+    retry_task: "重试任务",
+    cleanup_task_history: "清理任务历史",
+    environment_memory: "环境记忆",
+    desktop_tools: "桌面工具",
     youtube_media: "YouTube 视频",
     screen_snapshot: "查看屏幕",
     screen_state: "读取界面",
@@ -2178,6 +2294,7 @@ function applyBackendConfig(backendConfig) {
   renderStandbyState(state.sleeping);
   if (state.backend.bridgeUrl && state.backend.bridgeUrl !== previousBridgeUrl) {
     void connectTaskEvents();
+    void loadSessions();
   }
 }
 
@@ -2446,6 +2563,7 @@ async function bootstrap() {
   await loadLlmConfig();
   await refreshAssetsRoot();
   await detectResources();
+  void loadSessions();
   await refreshLoraCatalog().catch((error) => appendLog("tts.lora.catalog_error", String(error)));
   await loadTtsConfigFromStorage();
   enhanceNativeSelect(els.ttsModelVersion);
@@ -2905,6 +3023,10 @@ els.minBtn.addEventListener("click", () => window.desktopWindow.minimize());
 els.maxBtn.addEventListener("click", () => window.desktopWindow.toggleMaximize());
 els.closeBtn.addEventListener("click", () => window.desktopWindow.close());
 els.detectResourcesBtn.addEventListener("click", () => void detectResources());
+els.sessionSelect?.addEventListener("change", (event) => void switchPersistentSession(event.target.value));
+els.sessionNewBtn?.addEventListener("click", () => void createPersistentSession());
+els.sessionRenameBtn?.addEventListener("click", () => void renamePersistentSession());
+els.sessionRebaseBtn?.addEventListener("click", () => void rebasePersistentSession());
 els.connectBtn.addEventListener("click", connectRealtime);
 els.disconnectBtn.addEventListener("click", () => void disconnectRealtime());
 els.clearContextBtn.addEventListener("click", clearContext);

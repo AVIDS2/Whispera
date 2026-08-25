@@ -2593,6 +2593,37 @@ span.send-btn__icon {
   font-size: 20px;
 }
 
+.session-manager {
+  display: grid;
+  gap: 9px;
+  margin: 0 0 16px;
+  padding: 12px;
+  border: 1px solid var(--shell-line);
+  border-radius: 12px;
+  background: rgba(247, 242, 235, 0.68);
+}
+
+.session-manager__header,
+.session-manager__row,
+.session-manager__actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.session-manager__header { justify-content: space-between; }
+.session-manager__header h3 { margin: 2px 0 0; color: var(--shell-ink); font-size: 15px; }
+.session-manager__row input { min-width: 0; flex: 1; }
+.session-manager__actions > * { flex: 1; min-width: 0; }
+.session-manager .custom-select { width: 100%; }
+
+@media (max-width: 520px) {
+  .session-manager__row,
+  .session-manager__actions { flex-wrap: wrap; }
+  .session-manager__row > *,
+  .session-manager__actions > * { flex: 1 1 130px; }
+}
+
 .background-tasks {
   display: grid;
   gap: 9px;
