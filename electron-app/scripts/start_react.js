@@ -18,7 +18,7 @@ if (!fs.existsSync(reactEntry)) {
 
 const child = spawn(electron, [path.join(__dirname, "..")], {
   cwd: appRoot,
-  env: { ...process.env, JARVIS_RENDERER: "react" },
+  env: { ...process.env, JARVIS_RENDERER: "react", JARVIS_WEB_URL: "" },
   stdio: "inherit"
 });
 
