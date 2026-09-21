@@ -66,6 +66,12 @@ set MINIMIND_BACKEND_WS_URL=ws://127.0.0.1:8011/ws/realtime
 npm run dev
 ```
 
+> The Jarvis desktop wrapper binds the realtime service to `8111` and passes
+> `MINIMIND_BACKEND_HTTP_BASE` explicitly, so the `8011` values above only apply
+> to a standalone Whispera checkout. The socket URL is derived from the HTTP
+> base when `MINIMIND_BACKEND_WS_URL` is unset, so changing the port in one place
+> is enough; set both only when the socket must differ from the HTTP origin.
+
 Other useful overrides:
 
 - `MINIMIND_ASR_DEVICE=cpu`
