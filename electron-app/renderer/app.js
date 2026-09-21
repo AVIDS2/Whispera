@@ -95,6 +95,8 @@ const TEXT_STARTUP_PLACEHOLDER_FRAMES = ["正在启动", "正在启动.", "正�
 const PERSISTENT_SESSION_STORAGE_KEY = "jarvis.realtime.session-id";
 const REALTIME_CAPTURE_SAMPLE_RATE = 16000;
 const MAX_VISIBLE_CONVERSATION_MESSAGES = 120;
+const REALTIME_RESPONSE_TIMEOUT_MS = 90000;
+const MAX_SETTLED_REALTIME_REQUEST_IDS = 64;
 const VISUAL_OVERRIDE_PREEMPT_MODES = new Set([
   "listening", "receiving", "dictating", "speaking", "waking", "sleeping", "stopping", "error"
 ]);
@@ -117,6 +119,11 @@ function setPersistentSessionId(sessionId) {
   window.localStorage.setItem(PERSISTENT_SESSION_STORAGE_KEY, normalized);
   void window.desktopApp.setJarvisSessionId?.(normalized);
   return normalized;
+}
+
+function makeRealtimeRequestId(prefix = "legacy") {
+  const randomId = window.crypto?.randomUUID?.() || Math.random().toString(36).slice(2);
+  return `${prefix}-${randomId}`;
 }
 
 const state = {
@@ -149,6 +156,10 @@ const state = {
   pendingTextRequest: null,
   pendingTextRetryTimer: null,
   textInterruptPending: false,
+  realtimeResponseTimer: null,
+  realtimeResponseRequestId: null,
+  realtimeResponseActive: false,
+  settledRealtimeRequestIds: new Set(),
   textInputComposing: false,
   backend: {
     httpBase: "",
@@ -389,6 +400,76 @@ function settleAssistantVisualAfterPlayback() {
   setOrbMode(getReadyOrbMode(), "播报完成，等你继续说。 ");
 }
 
+function rememberRealtimeRequestId(requestId) {
+  const normalized = String(requestId || "").trim();
+  if (!normalized) return;
+  state.settledRealtimeRequestIds.add(normalized);
+  if (state.settledRealtimeRequestIds.size <= MAX_SETTLED_REALTIME_REQUEST_IDS) return;
+  const oldest = state.settledRealtimeRequestIds.values().next().value;
+  if (oldest) state.settledRealtimeRequestIds.delete(oldest);
+}
+
+function realtimeAssistantRequestId(message) {
+  return String(message?.assistant_request_id || message?.request_id || "").trim() || null;
+}
+
+function isSettledRealtimeAssistantMessage(message) {
+  const requestId = realtimeAssistantRequestId(message);
+  return Boolean(requestId && state.settledRealtimeRequestIds.has(requestId));
+}
+
+function isMismatchedRealtimeAssistantMessage(message) {
+  const requestId = realtimeAssistantRequestId(message);
+  const activeRequestId = state.realtimeResponseRequestId;
+  return Boolean(activeRequestId && requestId && activeRequestId !== requestId);
+}
+
+function clearRealtimeResponseTimer() {
+  if (state.realtimeResponseTimer) {
+    clearTimeout(state.realtimeResponseTimer);
+    state.realtimeResponseTimer = null;
+  }
+  state.realtimeResponseRequestId = null;
+  state.realtimeResponseActive = false;
+}
+
+function startRealtimeResponseTimer(requestId = null) {
+  clearRealtimeResponseTimer();
+  if (requestId && state.settledRealtimeRequestIds.has(requestId)) return;
+  state.realtimeResponseActive = true;
+  state.realtimeResponseRequestId = requestId || null;
+  state.realtimeResponseTimer = window.setTimeout(() => {
+    state.realtimeResponseTimer = null;
+    const request = state.realtimeResponseRequestId;
+    state.realtimeResponseRequestId = null;
+    if (!state.realtimeResponseActive) return;
+    rememberRealtimeRequestId(request);
+    if (state.pendingTextRequest?.dispatched) {
+      state.pendingTextRequest.dispatched = false;
+    }
+
+    const current = getCurrentConversationMessage("assistant");
+    const timeoutText = current?.text
+      ? `${current.text}\n\n模型响应超时，本次请求已结束。请重试，或先切换到新会话。`
+      : "模型响应超时，本次请求已结束。请重试，或先切换到新会话。";
+    stopPlaybackQueue();
+    setConversationText("assistant", timeoutText, "Error", "warn");
+    setTurnPhase(getReadyTurnPhase());
+    setBackendState("LLM Timeout", "warn");
+    setOrbMode("error", "模型响应超时，本次请求已结束。 ");
+    sendRealtimeJson({
+      type: "interrupt",
+      request_id: request || makeRealtimeRequestId("timeout")
+    });
+    state.textInterruptPending = false;
+    updateTextComposerState();
+    appendLog("assistant.timeout", {
+      request_id: request,
+      timeout_ms: REALTIME_RESPONSE_TIMEOUT_MS
+    });
+  }, REALTIME_RESPONSE_TIMEOUT_MS);
+}
+
 function clearPendingTextRetry() {
   if (state.pendingTextRetryTimer) {
     clearTimeout(state.pendingTextRetryTimer);
@@ -525,9 +606,11 @@ function flushPendingTextRequest(reason = "direct") {
   state.currentAssistantMessageId = null;
   pending.dispatched = true;
   pending.attempts += 1;
+  pending.requestId = makeRealtimeRequestId("legacy");
 
   const sent = sendRealtimeJson({
     type: "text.input",
+    request_id: pending.requestId,
     text: pending.text,
     tts_options: state.ttsOptions
   });
@@ -537,6 +620,7 @@ function flushPendingTextRequest(reason = "direct") {
     return false;
   }
 
+  startRealtimeResponseTimer(pending.requestId);
   setConversationStage("user", "Done", "done");
   setOrbMode("sending", "文字已发送，等我回应。");
   appendLog("text.input.sent", {
@@ -579,6 +663,7 @@ function retryPendingTextAfterBusyError(message) {
   if (!pending || !pending.dispatched || !/assistant request is still running/i.test(detail)) {
     return false;
   }
+  clearRealtimeResponseTimer();
   pending.dispatched = false;
   setOrbMode("live", "当前回合即将结束，排队的文字会接着发送。");
   schedulePendingTextFlush("backend.busy", 180);
@@ -692,6 +777,7 @@ function renderConversation() {
 }
 
 function clearConversation() {
+  clearRealtimeResponseTimer();
   clearPendingTextRequest();
   state.conversationMessages = [];
   state.currentUserMessageId = null;
@@ -708,8 +794,10 @@ function clearContext() {
   // If a turn is mid-flight (TTS playback or LLM reply), stop local playback
   // and interrupt the backend before wiping the context.
   if (hasActiveTurn()) {
+    const requestId = state.realtimeResponseRequestId;
+    rememberRealtimeRequestId(requestId);
     stopPlaybackQueue();
-    sendRealtimeJson({ type: "interrupt", request_id: `interrupt-${Date.now()}` });
+    sendRealtimeJson({ type: "interrupt", request_id: requestId || makeRealtimeRequestId("interrupt") });
   }
 
   // Tell the backend to drop the short-term conversation context. Long-term
@@ -2647,6 +2735,10 @@ function handleRealtimeMessage(message) {
       break;
     case "assistant.started":
     case "generating":
+      if (isSettledRealtimeAssistantMessage(message) || isMismatchedRealtimeAssistantMessage(message)) {
+        break;
+      }
+      startRealtimeResponseTimer(realtimeAssistantRequestId(message));
       state.assistantTurnCompleted = false;
       if (state.pendingTextRequest?.dispatched) {
         clearPendingTextRequest();
@@ -2658,28 +2750,43 @@ function handleRealtimeMessage(message) {
       setOrbMode("thinking", "正在生成回应…");
       break;
     case "assistant.delta":
+      if (isSettledRealtimeAssistantMessage(message) || isMismatchedRealtimeAssistantMessage(message)) {
+        break;
+      }
       appendConversationText("assistant", message.text);
       if (state.playbackSources.size === 0) {
         setOrbMode("working", "正在组织回应。");
       }
       break;
     case "text":
+      if (isSettledRealtimeAssistantMessage(message) || isMismatchedRealtimeAssistantMessage(message)) {
+        break;
+      }
       appendConversationText("assistant", message.content);
       if (state.playbackSources.size === 0) {
         setOrbMode("working", "正在组织回应。");
       }
       break;
     case "assistant.audio.start":
+      if (isSettledRealtimeAssistantMessage(message) || isMismatchedRealtimeAssistantMessage(message)) {
+        break;
+      }
       void ensurePlaybackContext();
       setConversationStage("assistant", "Speaking", "active");
       setOrbMode("speaking", "语音播报已开始。");
       break;
     case "assistant.audio.chunk":
+      if (isSettledRealtimeAssistantMessage(message) || isMismatchedRealtimeAssistantMessage(message)) {
+        break;
+      }
       void playPcmF32Chunk(message.data, message.sample_rate).catch((error) => {
         appendLog("audio.play_error", String(error));
       });
       break;
     case "assistant.audio.completed":
+      if (isSettledRealtimeAssistantMessage(message) || isMismatchedRealtimeAssistantMessage(message)) {
+        break;
+      }
       if (message.interrupted) {
         stopPlaybackQueue();
       } else {
@@ -2694,6 +2801,15 @@ function handleRealtimeMessage(message) {
       );
       break;
     case "assistant.audio.error":
+      if (isSettledRealtimeAssistantMessage(message) || isMismatchedRealtimeAssistantMessage(message)) {
+        break;
+      }
+      rememberRealtimeRequestId(message.assistant_request_id || message.request_id);
+      clearRealtimeResponseTimer();
+      if (state.pendingTextRequest?.dispatched) {
+        state.pendingTextRequest.dispatched = false;
+      }
+      stopPlaybackQueue();
       setConversationStage("assistant", "Audio Error", "warn");
       setOrbMode("error", "语音合成失败。");
       break;
@@ -2709,6 +2825,11 @@ function handleRealtimeMessage(message) {
       break;
     case "assistant.completed":
     case "done":
+      if (isSettledRealtimeAssistantMessage(message) || isMismatchedRealtimeAssistantMessage(message)) {
+        break;
+      }
+      rememberRealtimeRequestId(message.assistant_request_id || message.request_id);
+      clearRealtimeResponseTimer();
       state.assistantTurnCompleted = !message.interrupted;
       if (message.interrupted) {
         stopPlaybackQueue();
@@ -2737,6 +2858,15 @@ function handleRealtimeMessage(message) {
       }
       break;
     case "assistant.error":
+      if (isSettledRealtimeAssistantMessage(message) || isMismatchedRealtimeAssistantMessage(message)) {
+        break;
+      }
+      rememberRealtimeRequestId(message.assistant_request_id || message.request_id);
+      clearRealtimeResponseTimer();
+      if (state.pendingTextRequest?.dispatched) {
+        state.pendingTextRequest.dispatched = false;
+      }
+      stopPlaybackQueue();
       setTurnPhase(getReadyTurnPhase());
       setConversationText("assistant", `模型错误：${message.message || "未知错误"}`, "Error", "warn");
       setBackendState("LLM Error", "warn");
@@ -2749,6 +2879,7 @@ function handleRealtimeMessage(message) {
       schedulePendingTextFlush("assistant.error", 120);
       break;
     case "asr.error":
+      clearRealtimeResponseTimer();
       setTurnPhase(getReadyTurnPhase());
       setConversationText("user", `识别错误：${message.message || "未知错误"}`, "Error", "warn");
       setBackendState("ASR Error", "warn");
@@ -2756,6 +2887,8 @@ function handleRealtimeMessage(message) {
       schedulePendingTextFlush("asr.error", 120);
       break;
     case "interrupt.ack":
+      rememberRealtimeRequestId(message.interrupted_request_id);
+      clearRealtimeResponseTimer();
       state.textInterruptPending = false;
       if (message.accepted) {
         stopPlaybackQueue();
@@ -2782,6 +2915,8 @@ function handleRealtimeMessage(message) {
         setOrbMode("listening", "上一回合正在收尾，等待新的语音回合。");
         break;
       }
+      clearRealtimeResponseTimer();
+      stopPlaybackQueue();
       setTurnPhase(getReadyTurnPhase());
       setConversationText("assistant", `语音服务错误：${message.message || "未知错误"}`, "Error", "warn");
       setBackendState("Backend Error", "warn");
@@ -2904,6 +3039,8 @@ async function connectRealtime(options = {}) {
   };
 
   ws.onerror = () => {
+    rememberRealtimeRequestId(state.realtimeResponseRequestId);
+    clearRealtimeResponseTimer();
     setServiceBusy(false);
     setTextComposerLoading(false);
     setBackendState("WebSocket Error", "warn");
@@ -2911,6 +3048,8 @@ async function connectRealtime(options = {}) {
   };
 
   ws.onclose = async () => {
+    rememberRealtimeRequestId(state.realtimeResponseRequestId);
+    clearRealtimeResponseTimer();
     appendLog("ws.close", { url: state.backend.wsUrl });
     state.ws = null;
     state.speechActive = false;
@@ -2958,6 +3097,8 @@ async function closeRealtimeSocket() {
       ws.close();
     });
     if (!closed && state.ws === ws) {
+      rememberRealtimeRequestId(state.realtimeResponseRequestId);
+      clearRealtimeResponseTimer();
       appendLog("ws.close_timeout", { url: state.backend.wsUrl });
       state.ws = null;
       state.speechActive = false;

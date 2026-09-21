@@ -1,4 +1,10 @@
 import { useSyncExternalStore } from "react"
+import {
+  assistantRequestId,
+  isBusyRealtimeError,
+  normalizeRealtimeError,
+  type RealtimeErrorCode,
+} from "./realtime-contract.ts"
 
 export type MessageRole = "user" | "assistant" | "system"
 
@@ -9,6 +15,14 @@ export type ConversationMessage = {
   createdAt: number
   streaming?: boolean
   error?: boolean
+}
+
+export type JarvisSession = {
+  sessionId: string
+  sessionFile: string
+  sessionName?: string
+  firstMessage?: string
+  messageCount?: number
 }
 
 export type BackendConfig = {
@@ -29,12 +43,19 @@ export type RuntimeState = {
   backend: BackendConfig
   connection: "booting" | "offline" | "connecting" | "live" | "error"
   phase: "idle" | "listening" | "asr" | "thinking" | "speaking" | "sleeping" | "error"
+  interrupting: boolean
   visualState: string
   sleeping: boolean
   serviceReady: boolean
   micReady: boolean
   messages: ConversationMessage[]
+  sessions: JarvisSession[]
+  sessionsLoading: boolean
+  sessionError: string
   error: string
+  errorCode: RealtimeErrorCode | null
+  errorRecoverable: boolean
+  lastUserText: string
 }
 
 type VoiceEvent = {
@@ -47,10 +68,29 @@ type DesktopApp = {
   getBackendConfig?: () => Promise<Partial<BackendConfig>>
   getJarvisSessionId?: () => Promise<string | null>
   setJarvisSessionId?: (sessionId: string) => Promise<unknown>
+  listJarvisSessions?: () => Promise<{ sessions?: JarvisSession[] }>
+  createJarvisSession?: () => Promise<{ session?: JarvisSession }>
+  renameJarvisSession?: (sessionId: string, name: string) => Promise<unknown>
+  rebaseJarvisSession?: (sessionId: string) => Promise<unknown>
   startVoiceServices?: (ttsOptions?: Record<string, unknown>) => Promise<{ backend?: Partial<BackendConfig> }>
   getVoiceServicesStatus?: () => Promise<{ running?: boolean }>
   setVoiceSleeping?: (sleeping: boolean) => Promise<{ sleeping?: boolean }>
   onVoiceServicesEvent?: (callback: (event: VoiceEvent) => void) => () => void
+  showModelFileDialog?: () => Promise<{ canceled: boolean; filePaths: string[] }>
+  getLlmModelPath?: () => Promise<string | null>
+  setLlmModelPath?: (modelPath: string | null) => Promise<boolean>
+  getLlmConfig?: () => Promise<Record<string, any>>
+  setLlmConfig?: (config: Record<string, any>) => Promise<boolean>
+  getLlmModelInfo?: (modelPath: string) => Promise<{ exists: boolean; name?: string | null; size?: string | null }>
+  scanLoraLocal?: () => Promise<{ models: Array<{ name: string; path: string; default?: boolean }> }>
+  showAudioFileDialog?: () => Promise<{ canceled: boolean; filePaths: string[] }>
+  getTtsConfig?: () => Promise<Record<string, any>>
+  saveTtsConfig?: (config: Record<string, any>) => Promise<boolean>
+  getAssetsRoot?: () => Promise<{ source: string; resolvedPath: string; exists: boolean }>
+  chooseAssetsRoot?: () => Promise<{ canceled: boolean; path?: string }>
+  setAssetsRoot?: (assetsRoot: string) => Promise<boolean>
+  clearAssetsRoot?: () => Promise<boolean>
+  getResourceStatus?: () => Promise<Record<string, any>>
 }
 
 type DesktopWindow = {
@@ -69,6 +109,8 @@ declare global {
 
 const SESSION_KEY = "jarvis.realtime.session-id"
 const SAMPLE_RATE = 16_000
+const RESPONSE_TIMEOUT_MS = 90_000
+const MAX_SETTLED_REQUEST_IDS = 64
 
 const emptyBackend: BackendConfig = {
   httpBase: "http://127.0.0.1:8111",
@@ -88,17 +130,29 @@ const initialState: RuntimeState = {
   backend: emptyBackend,
   connection: "booting",
   phase: "idle",
+  interrupting: false,
   visualState: "idle",
   sleeping: false,
   serviceReady: false,
   micReady: false,
   messages: [],
+  sessions: [],
+  sessionsLoading: false,
+  sessionError: "",
   error: "",
+  errorCode: null,
+  errorRecoverable: false,
+  lastUserText: "",
 }
 
 function makeSessionId() {
   const randomId = globalThis.crypto?.randomUUID?.() ?? Math.random().toString(36).slice(2)
   return `jarvis-${randomId}`
+}
+
+function makeRequestId(prefix = "react") {
+  const randomId = globalThis.crypto?.randomUUID?.() ?? Math.random().toString(36).slice(2)
+  return `${prefix}-${randomId}`
 }
 
 function sessionIdFromStorage() {
@@ -155,6 +209,12 @@ class RealtimeStore {
   private playbackSources = new Set<AudioBufferSourceNode>()
   private currentUserId: string | null = null
   private currentAssistantId: string | null = null
+  private activeAssistantRequestId: string | null = null
+  private responseTimer: ReturnType<typeof setTimeout> | null = null
+  private responseActive = false
+  private interruptPending = false
+  private interruptPendingRequestId: string | null = null
+  private settledAssistantRequestIds = new Set<string>()
   private servicesUnsubscribe: (() => void) | null = null
 
   subscribe = (listener: () => void) => {
@@ -189,6 +249,122 @@ class RealtimeStore {
     this.update({ messages })
   }
 
+  private clearResponseTimer() {
+    if (!this.responseTimer) return
+    clearTimeout(this.responseTimer)
+    this.responseTimer = null
+  }
+
+  private startResponseTimer() {
+    this.clearResponseTimer()
+    this.responseActive = true
+    this.responseTimer = setTimeout(() => this.handleResponseTimeout(), RESPONSE_TIMEOUT_MS)
+  }
+
+  private rememberSettledRequest(requestId: string | null) {
+    if (!requestId) return
+    this.settledAssistantRequestIds.add(requestId)
+    if (this.settledAssistantRequestIds.size <= MAX_SETTLED_REQUEST_IDS) return
+    const oldest = this.settledAssistantRequestIds.values().next().value
+    if (oldest) this.settledAssistantRequestIds.delete(oldest)
+  }
+
+  private acceptsAssistantEvent(message: VoiceEvent) {
+    const requestId = assistantRequestId(message)
+    const type = String(message.type || "")
+    if (this.interruptPending) {
+      const terminalEvent = type === "assistant.completed"
+        || type === "done"
+        || type === "assistant.error"
+        || type === "assistant.audio.error"
+      if (!terminalEvent) return false
+      if (requestId && this.interruptPendingRequestId && requestId !== this.interruptPendingRequestId) return false
+    }
+    if (requestId && this.settledAssistantRequestIds.has(requestId)) return false
+    if (this.activeAssistantRequestId && requestId && requestId !== this.activeAssistantRequestId) return false
+    const canStart = this.responseActive
+      || Boolean(this.currentAssistantId)
+      || type === "assistant.started"
+      || type === "generating"
+    if (!canStart) return false
+    if (requestId && !this.activeAssistantRequestId) this.activeAssistantRequestId = requestId
+    return true
+  }
+
+  private assistantText(id: string | null) {
+    return this.state.messages.find((message) => message.id === id)?.text || ""
+  }
+
+  private settleAssistant(options: { requestId?: string | null; text?: string; error?: boolean }) {
+    const requestId = options.requestId || this.activeAssistantRequestId
+    const currentText = this.assistantText(this.currentAssistantId)
+    const text = options.error && currentText && options.text
+      ? `${currentText}\n\n${options.text}`
+      : options.text || currentText
+
+    if (this.currentAssistantId) {
+      this.updateMessage(this.currentAssistantId, {
+        text,
+        streaming: false,
+        error: options.error,
+      })
+    } else if (text) {
+      this.appendMessage("assistant", text, { streaming: false, error: options.error })
+    }
+
+    this.rememberSettledRequest(requestId || null)
+    this.clearResponseTimer()
+    this.responseActive = false
+    this.currentAssistantId = null
+    this.activeAssistantRequestId = null
+  }
+
+  private settleUserError(message: string) {
+    if (this.currentUserId) {
+      this.updateMessage(this.currentUserId, { text: message, streaming: false, error: true })
+    } else {
+      this.appendMessage("user", message, { streaming: false, error: true })
+    }
+    this.currentUserId = null
+  }
+
+  private sendInterruptSignal(requestId: string | null = null) {
+    if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return false
+    this.ws.send(JSON.stringify({ type: "interrupt", request_id: requestId || makeRequestId("interrupt") }))
+    return true
+  }
+
+  private handleResponseTimeout() {
+    this.responseTimer = null
+    if (!this.responseActive) return
+    const requestId = this.activeAssistantRequestId
+    if (this.interruptPending) {
+      this.settleAssistant({ requestId, text: "本轮已中断。", error: false })
+      this.interruptPending = false
+      this.interruptPendingRequestId = null
+      this.update({
+        interrupting: false,
+        phase: this.ws?.readyState === WebSocket.OPEN ? "listening" : "error",
+        visualState: "idle",
+        error: "",
+        errorCode: null,
+        errorRecoverable: false,
+      })
+      return
+    }
+    const error = normalizeRealtimeError({ type: "assistant.error", code: "timeout" })
+    this.settleAssistant({ requestId, text: error.message, error: true })
+    this.update({
+      connection: this.ws?.readyState === WebSocket.OPEN ? "live" : "error",
+      phase: this.ws?.readyState === WebSocket.OPEN ? "listening" : "error",
+      visualState: "error",
+      error: error.message,
+      errorCode: error.code,
+      errorRecoverable: error.retryable,
+    })
+    this.sendInterruptSignal(requestId)
+  }
+
   private ensureSessionId() {
     const sessionId = sessionIdFromStorage()
     globalThis.localStorage?.setItem(SESSION_KEY, sessionId)
@@ -197,14 +373,121 @@ class RealtimeStore {
     return sessionId
   }
 
+  private normalizeSessions(value: unknown): JarvisSession[] {
+    if (!Array.isArray(value)) return []
+    return value.filter((session): session is JarvisSession => (
+      Boolean(session)
+      && typeof session === "object"
+      && typeof (session as JarvisSession).sessionId === "string"
+      && /^jarvis-[A-Za-z0-9._-]+$/.test((session as JarvisSession).sessionId)
+    ))
+  }
+
+  async loadSessions() {
+    const listSessions = window.desktopApp?.listJarvisSessions
+    if (!listSessions) return []
+    this.update({ sessionsLoading: true, sessionError: "" })
+    try {
+      const payload = await listSessions()
+      const sessions = this.normalizeSessions(payload?.sessions)
+      this.update({ sessions })
+      return sessions
+    } catch (error) {
+      const message = String(error instanceof Error ? error.message : error)
+      this.update({ sessionError: message || "会话列表暂不可用" })
+      return []
+    } finally {
+      this.update({ sessionsLoading: false })
+    }
+  }
+
+  private resetConversationState(sessionId: string) {
+    this.clearResponseTimer()
+    this.responseActive = false
+    this.currentUserId = null
+    this.currentAssistantId = null
+    this.activeAssistantRequestId = null
+    this.interruptPending = false
+    this.interruptPendingRequestId = null
+    this.settledAssistantRequestIds.clear()
+    globalThis.localStorage?.setItem(SESSION_KEY, sessionId)
+    this.update({
+      sessionId,
+      messages: [],
+      lastUserText: "",
+      error: "",
+      errorCode: null,
+      errorRecoverable: false,
+      phase: "idle",
+      interrupting: false,
+      visualState: "idle",
+    })
+  }
+
+  private async closeSocketForSession() {
+    const socket = this.ws
+    if (!socket) return
+    this.clearResponseTimer()
+    this.responseActive = false
+    this.ws = null
+    if (socket.readyState === WebSocket.OPEN) {
+      try { socket.send(JSON.stringify({ type: "session.stop" })) } catch { /* socket is closing */ }
+    }
+    try { socket.close() } catch { /* socket is already closed */ }
+    this.stopPlayback()
+    await this.releaseMicrophone()
+  }
+
+  async selectSession(sessionId: string) {
+    const normalized = String(sessionId || "").trim()
+    if (!/^jarvis-[A-Za-z0-9._-]+$/.test(normalized)) return false
+    if (normalized === this.state.sessionId) return true
+    const wasConnected = this.ws?.readyState === WebSocket.OPEN
+    const withMicrophone = Boolean(this.micStream)
+    await this.closeSocketForSession()
+    const saved = await window.desktopApp?.setJarvisSessionId?.(normalized)
+    if (saved === false) throw new Error("会话 ID 保存失败")
+    this.resetConversationState(normalized)
+    await this.loadSessions()
+    if (wasConnected) await this.connect(withMicrophone)
+    return true
+  }
+
+  async createSession() {
+    const created = await window.desktopApp?.createJarvisSession?.()
+    const sessionId = created?.session?.sessionId
+    if (!sessionId) throw new Error("新会话创建失败")
+    await this.selectSession(sessionId)
+    return created.session
+  }
+
+  async renameSession(sessionId: string, name: string) {
+    await window.desktopApp?.renameJarvisSession?.(sessionId, name)
+    await this.loadSessions()
+  }
+
+  async rebaseSession() {
+    const sessionId = this.state.sessionId
+    if (!sessionId || this.responseActive) return false
+    const wasConnected = this.ws?.readyState === WebSocket.OPEN
+    const withMicrophone = Boolean(this.micStream)
+    await this.closeSocketForSession()
+    await window.desktopApp?.rebaseJarvisSession?.(sessionId)
+    this.resetConversationState(sessionId)
+    await this.loadSessions()
+    if (wasConnected) await this.connect(withMicrophone)
+    return true
+  }
+
   async bootstrap() {
     if (this.bootstrapPromise) return this.bootstrapPromise
     this.bootstrapPromise = (async () => {
       const desktop = window.desktopApp
-      const [infoResult, config, storedSession] = await Promise.all([
+      const [infoResult, config, storedSession, sessionsResult] = await Promise.all([
         desktop?.getInfo?.().catch(() => ({})) ?? Promise.resolve({}),
         desktop?.getBackendConfig?.().catch(() => ({})) ?? Promise.resolve({}),
         desktop?.getJarvisSessionId?.().catch(() => null) ?? Promise.resolve(null),
+        desktop?.listJarvisSessions?.().catch(() => null) ?? Promise.resolve(null),
       ])
       const info = infoResult as { version?: string }
       const sessionId = storedSession && /^jarvis-[A-Za-z0-9._-]+$/.test(storedSession)
@@ -215,8 +498,11 @@ class RealtimeStore {
         appVersion: info.version ? `v${info.version}` : "开发预览",
         backend: mergeBackend(config),
         sessionId,
+        sessions: this.normalizeSessions(sessionsResult?.sessions),
         connection: "offline",
         error: "",
+        errorCode: null,
+        errorRecoverable: false,
       })
       this.servicesUnsubscribe = desktop?.onVoiceServicesEvent?.((event) => {
         if (event.type === "process.output" || event.type === "warmup.begin") {
@@ -276,43 +562,122 @@ class RealtimeStore {
     await this.bootstrap()
     if (this.ws?.readyState === WebSocket.OPEN) {
       if (withMicrophone) await this.ensureMicrophone()
+      if (!this.responseActive) {
+        this.update({
+          connection: "live",
+          phase: this.state.sleeping ? "sleeping" : "listening",
+          error: "",
+          errorCode: null,
+          errorRecoverable: false,
+          interrupting: false,
+        })
+      }
       return
     }
     this.update({ connection: "connecting", error: "", phase: "idle" })
+    let socket: WebSocket | null = null
     try {
       await this.ensurePlayback()
       const started = await window.desktopApp?.startVoiceServices?.({})
       if (started?.backend) this.update({ backend: mergeBackend({ ...this.state.backend, ...started.backend }) })
       if (withMicrophone) await this.ensureMicrophone()
-      const socket = new WebSocket(this.state.backend.wsUrl)
-      this.ws = socket
-      socket.binaryType = "arraybuffer"
-      socket.onopen = () => {
+      let resolveOpen: (() => void) | null = null
+      let rejectOpen: ((error: Error) => void) | null = null
+      let openSettled = false
+      const socketOpened = new Promise<void>((resolve, reject) => {
+        resolveOpen = () => {
+          if (openSettled) return
+          openSettled = true
+          resolve()
+        }
+        rejectOpen = (error) => {
+          if (openSettled) return
+          openSettled = true
+          reject(error)
+        }
+      })
+      const openedSocket = new WebSocket(this.state.backend.wsUrl)
+      socket = openedSocket
+      this.ws = openedSocket
+      openedSocket.binaryType = "arraybuffer"
+      openedSocket.onopen = () => {
         this.update({ connection: "live", serviceReady: true, phase: "listening" })
-        socket.send(JSON.stringify({
+        openedSocket.send(JSON.stringify({
           type: "session.start",
           client: "electron-react-shell",
           session_id: this.state.sessionId || this.ensureSessionId(),
           tts_options: {},
           logging_enabled: false,
         }))
+        resolveOpen?.()
       }
-      socket.onmessage = (event) => {
+      openedSocket.onmessage = (event) => {
         if (typeof event.data !== "string") return
-        try { this.handleMessage(JSON.parse(event.data) as VoiceEvent) } catch (error) {
-          this.update({ connection: "error", error: String(error) })
+        try {
+          this.handleMessage(JSON.parse(event.data) as VoiceEvent)
+        } catch (error) {
+          const normalized = normalizeRealtimeError({ type: "error", message: String(error instanceof Error ? error.message : error) })
+          this.settleAssistant({ text: normalized.message, error: true })
+          this.interruptPending = false
+          this.interruptPendingRequestId = null
+          this.update({ connection: "error", phase: "error", visualState: "error", error: normalized.message, errorCode: normalized.code, errorRecoverable: normalized.retryable, interrupting: false })
         }
       }
-      socket.onerror = () => this.update({ connection: "error", error: "实时通道连接失败" })
-      socket.onclose = () => {
-        if (this.ws !== socket) return
-        this.ws = null
-        this.stopPlayback()
-        void this.releaseMicrophone()
-        this.update({ connection: "offline", phase: "idle", micReady: false })
+      openedSocket.onerror = () => {
+        const error = normalizeRealtimeError({ type: "error", code: "transport" })
+        this.settleAssistant({ text: error.message, error: true })
+        this.interruptPending = false
+        this.interruptPendingRequestId = null
+        this.update({
+          connection: "error",
+          phase: "error",
+          visualState: "error",
+          error: error.message,
+          errorCode: error.code,
+          errorRecoverable: error.retryable,
+          interrupting: false,
+        })
+        rejectOpen?.(new Error(error.message))
       }
+      openedSocket.onclose = () => {
+        rejectOpen?.(new Error("实时通道连接失败"))
+        if (this.ws !== openedSocket) return
+        this.ws = null
+        if (this.responseActive) {
+          const error = normalizeRealtimeError({ type: "error", code: "transport" })
+          this.settleAssistant({ text: error.message, error: true })
+          this.update({ error: error.message, errorCode: error.code, errorRecoverable: error.retryable })
+        }
+        this.stopPlayback()
+        this.interruptPending = false
+        this.interruptPendingRequestId = null
+        void this.releaseMicrophone()
+        this.update({
+          connection: "offline",
+          phase: this.state.error ? "error" : "idle",
+          visualState: this.state.error ? "error" : "idle",
+          micReady: false,
+        })
+      }
+      await socketOpened
     } catch (error) {
-      this.update({ connection: "error", error: String(error instanceof Error ? error.message : error), phase: "error" })
+      if (socket && this.ws === socket) {
+        this.ws = null
+        try { socket.close() } catch { /* socket is already closed */ }
+      }
+      const normalized = normalizeRealtimeError({ type: "error", message: String(error instanceof Error ? error.message : error) })
+      this.settleAssistant({ text: normalized.message, error: true })
+      this.interruptPending = false
+      this.interruptPendingRequestId = null
+      this.update({
+        connection: "error",
+        error: normalized.message,
+        errorCode: normalized.code,
+        errorRecoverable: normalized.retryable,
+        interrupting: false,
+        phase: "error",
+        visualState: "error",
+      })
       await this.releaseMicrophone()
     }
   }
@@ -322,7 +687,14 @@ class RealtimeStore {
     switch (type) {
       case "session.ready":
       case "server.ready":
-        this.update({ connection: "live", serviceReady: true, phase: this.state.sleeping ? "sleeping" : "listening", error: "" })
+        this.update({
+          connection: "live",
+          serviceReady: true,
+          phase: this.state.sleeping ? "sleeping" : "listening",
+          error: "",
+          errorCode: null,
+          errorRecoverable: false,
+        })
         break
       case "vad":
         if (message.speaking) {
@@ -336,35 +708,66 @@ class RealtimeStore {
         break
       case "asr.completed":
       case "user_text":
-        this.updateMessage(this.currentUserId, { text: String(message.text || ""), streaming: false })
+        {
+          const text = String(message.text || "")
+          this.updateMessage(this.currentUserId, { text, streaming: false })
+          if (text) this.update({ lastUserText: text })
+        }
         this.update({ phase: "thinking", visualState: "thinking" })
         break
       case "assistant.started":
       case "generating":
+        if (!this.acceptsAssistantEvent(message)) break
+        this.activeAssistantRequestId = assistantRequestId(message) || this.activeAssistantRequestId
         this.currentAssistantId = this.appendMessage("assistant", "", { streaming: true })
+        this.startResponseTimer()
         this.update({ phase: "thinking", visualState: "thinking" })
         break
       case "assistant.delta":
+        if (!this.acceptsAssistantEvent(message)) break
         if (!this.currentAssistantId) this.currentAssistantId = this.appendMessage("assistant", "", { streaming: true })
         this.updateMessage(this.currentAssistantId, { text: `${this.state.messages.find((item) => item.id === this.currentAssistantId)?.text || ""}${String(message.text || "")}` })
         break
       case "text":
+        if (!this.acceptsAssistantEvent(message)) break
         if (!this.currentAssistantId) this.currentAssistantId = this.appendMessage("assistant", "", { streaming: true })
         this.updateMessage(this.currentAssistantId, { text: `${this.state.messages.find((item) => item.id === this.currentAssistantId)?.text || ""}${String(message.content || "")}` })
         break
       case "assistant.audio.start":
+        if (!this.acceptsAssistantEvent(message)) break
         this.update({ phase: "speaking", visualState: "speaking" })
         break
       case "assistant.audio.chunk":
+        if (!this.acceptsAssistantEvent(message)) break
         void this.playChunk(String(message.data || ""), Number(message.sample_rate || 44_100))
         break
       case "assistant.audio.completed":
+        if (!this.acceptsAssistantEvent(message)) break
         if (message.interrupted) this.stopPlayback()
         break
       case "assistant.completed":
       case "done":
-        this.updateMessage(this.currentAssistantId, { streaming: false, text: String(message.text || this.state.messages.find((item) => item.id === this.currentAssistantId)?.text || "") })
-        this.update({ phase: this.playbackSources.size ? "speaking" : "listening", visualState: this.playbackSources.size ? "speaking" : "idle" })
+        if (!this.acceptsAssistantEvent(message)) break
+        if (message.interrupted) {
+          this.stopPlayback()
+          this.settleAssistant({ requestId: assistantRequestId(message), text: "本轮已中断。", error: false })
+          this.interruptPending = false
+          this.interruptPendingRequestId = null
+          this.update({ phase: "listening", visualState: "idle", interrupting: false, error: "", errorCode: null, errorRecoverable: false })
+          break
+        }
+        this.settleAssistant({
+          requestId: assistantRequestId(message),
+          text: String(message.text || this.assistantText(this.currentAssistantId)),
+          error: false,
+        })
+        this.update({
+          phase: this.playbackSources.size ? "speaking" : "listening",
+          visualState: this.playbackSources.size ? "speaking" : "idle",
+          interrupting: false,
+        })
+        this.interruptPending = false
+        this.interruptPendingRequestId = null
         break
       case "assistant.sleep_state":
         this.update({ sleeping: Boolean(message.sleeping), phase: message.sleeping ? "sleeping" : "listening", visualState: message.sleeping ? "sleeping" : "waking" })
@@ -379,10 +782,96 @@ class RealtimeStore {
           window.dispatchEvent(new CustomEvent("whispera:orb-state", { detail: { ...message, mode } }))
         }
         break
+      case "assistant.audio.error":
+        {
+          if (!this.acceptsAssistantEvent(message)) break
+          if (this.interruptPending) {
+            this.stopPlayback()
+            this.settleAssistant({ requestId: assistantRequestId(message), text: "本轮已中断。", error: false })
+            this.interruptPending = false
+            this.interruptPendingRequestId = null
+            this.update({ phase: "listening", visualState: "idle", interrupting: false, error: "", errorCode: null, errorRecoverable: false })
+            break
+          }
+          const error = normalizeRealtimeError(message)
+          this.settleAssistant({ requestId: assistantRequestId(message), text: error.message, error: true })
+          this.stopPlayback()
+          this.update({
+            connection: this.ws?.readyState === WebSocket.OPEN ? "live" : "error",
+            phase: this.ws?.readyState === WebSocket.OPEN ? "listening" : "error",
+            visualState: "error",
+            error: error.message,
+            errorCode: error.code,
+            errorRecoverable: error.retryable,
+          })
+          this.interruptPending = false
+          this.interruptPendingRequestId = null
+        }
+        break
       case "assistant.error":
+        {
+          if (!this.acceptsAssistantEvent(message)) break
+          if (this.interruptPending) {
+            this.stopPlayback()
+            this.settleAssistant({ requestId: assistantRequestId(message), text: "本轮已中断。", error: false })
+            this.interruptPending = false
+            this.interruptPendingRequestId = null
+            this.update({ phase: "listening", visualState: "idle", interrupting: false, error: "", errorCode: null, errorRecoverable: false })
+            break
+          }
+          const error = normalizeRealtimeError(message)
+          this.settleAssistant({ requestId: assistantRequestId(message), text: error.message, error: true })
+          this.stopPlayback()
+          this.update({
+            connection: this.ws?.readyState === WebSocket.OPEN ? "live" : "error",
+            phase: this.ws?.readyState === WebSocket.OPEN ? "listening" : "error",
+            visualState: "error",
+            error: error.message,
+            errorCode: error.code,
+            errorRecoverable: error.retryable,
+          })
+          this.interruptPending = false
+          this.interruptPendingRequestId = null
+        }
+        break
       case "asr.error":
+        {
+          const error = normalizeRealtimeError(message)
+          this.clearResponseTimer()
+          this.responseActive = false
+          this.settleUserError(error.message)
+          this.update({
+            connection: this.ws?.readyState === WebSocket.OPEN ? "live" : "error",
+            phase: this.ws?.readyState === WebSocket.OPEN ? "listening" : "error",
+            visualState: "error",
+            error: error.message,
+            errorCode: error.code,
+            errorRecoverable: error.retryable,
+          })
+          this.interruptPending = false
+          this.interruptPendingRequestId = null
+        }
+        break
       case "error":
-        this.update({ connection: "error", phase: "error", visualState: "error", error: String(message.message || "实时服务返回错误") })
+        {
+          if (isBusyRealtimeError(message)) {
+            // A busy response is a lifecycle race, not a model failure. Keep
+            // the active turn state intact and let its terminal event settle it.
+            this.update({ error: "", errorCode: null, errorRecoverable: false })
+            break
+          }
+          const error = normalizeRealtimeError(message)
+          this.settleAssistant({ text: error.message, error: true })
+          this.stopPlayback()
+          this.update({
+            connection: this.ws?.readyState === WebSocket.OPEN ? "live" : "error",
+            phase: this.ws?.readyState === WebSocket.OPEN ? "listening" : "error",
+            visualState: "error",
+            error: error.message,
+            errorCode: error.code,
+            errorRecoverable: error.retryable,
+          })
+        }
         break
       default:
         break
@@ -391,27 +880,76 @@ class RealtimeStore {
 
   sendText(text: string) {
     const normalized = text.trim()
-    if (!normalized || !this.ws || this.ws.readyState !== WebSocket.OPEN) return false
+    const responseBusy = this.responseActive
+      || this.playbackSources.size > 0
+      || this.state.phase === "asr"
+      || this.state.phase === "thinking"
+      || this.state.phase === "speaking"
+      || this.interruptPending
+    if (!normalized || responseBusy || !this.ws || this.ws.readyState !== WebSocket.OPEN) return false
+    const requestId = makeRequestId()
     this.currentUserId = this.appendMessage("user", normalized)
     this.currentAssistantId = null
-    this.update({ phase: "thinking", visualState: "sending" })
-    this.ws.send(JSON.stringify({ type: "text.input", text: normalized, tts_options: {} }))
+    this.activeAssistantRequestId = requestId
+    this.update({ phase: "thinking", visualState: "sending", error: "", errorCode: null, errorRecoverable: false, lastUserText: normalized })
+    this.startResponseTimer()
+    try {
+      this.ws.send(JSON.stringify({ type: "text.input", request_id: requestId, text: normalized, tts_options: {} }))
+    } catch (error) {
+      const normalizedError = normalizeRealtimeError({ type: "error", message: String(error instanceof Error ? error.message : error) })
+      this.settleAssistant({ text: normalizedError.message, error: true })
+      this.update({ connection: "error", phase: "error", visualState: "error", error: normalizedError.message, errorCode: normalizedError.code, errorRecoverable: normalizedError.retryable })
+      return false
+    }
     return true
   }
 
   interrupt() {
     if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return false
+    const requestId = this.activeAssistantRequestId
     this.stopPlayback()
-    this.ws.send(JSON.stringify({ type: "interrupt", request_id: `react-${Date.now()}` }))
+    if (requestId || this.responseActive) {
+      this.interruptPending = true
+      this.interruptPendingRequestId = requestId
+      if (this.currentAssistantId) {
+        this.updateMessage(this.currentAssistantId, {
+          text: this.assistantText(this.currentAssistantId) || "本轮已中断。",
+          streaming: false,
+        })
+      }
+    }
+    this.sendInterruptSignal(requestId)
+    this.update({ phase: "listening", visualState: "idle", interrupting: this.interruptPending, error: "", errorCode: null, errorRecoverable: false })
     return true
+  }
+
+  clearError() {
+    this.update({ error: "", errorCode: null, errorRecoverable: false })
+  }
+
+  async retryLastMessage() {
+    if (this.responseActive || this.interruptPending || !this.state.lastUserText) return false
+    if (this.ws?.readyState !== WebSocket.OPEN) await this.connect(false)
+    return this.sendText(this.state.lastUserText)
+  }
+
+  configureTts(ttsOptions: Record<string, unknown>) {
+    if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return false
+    try {
+      this.ws.send(JSON.stringify({ type: "tts.configure", tts_options: ttsOptions }))
+      return true
+    } catch {
+      return false
+    }
   }
 
   async setSleeping(sleeping: boolean) {
     try {
       await window.desktopApp?.setVoiceSleeping?.(sleeping)
-      this.update({ sleeping, phase: sleeping ? "sleeping" : "listening", visualState: sleeping ? "sleeping" : "waking", error: "" })
+      this.update({ sleeping, phase: sleeping ? "sleeping" : "listening", visualState: sleeping ? "sleeping" : "waking", error: "", errorCode: null, errorRecoverable: false })
     } catch (error) {
-      this.update({ connection: "error", phase: "error", visualState: "error", error: String(error instanceof Error ? error.message : error) })
+      const normalized = normalizeRealtimeError({ type: "error", message: String(error instanceof Error ? error.message : error) })
+      this.update({ connection: "error", phase: "error", visualState: "error", error: normalized.message, errorCode: normalized.code, errorRecoverable: normalized.retryable })
     }
   }
 
@@ -457,6 +995,10 @@ class RealtimeStore {
   }
 
   async shutdownRenderer() {
+    this.clearResponseTimer()
+    this.responseActive = false
+    this.interruptPending = false
+    this.interruptPendingRequestId = null
     this.servicesUnsubscribe?.()
     this.servicesUnsubscribe = null
     await this.releaseMicrophone()

@@ -971,6 +971,16 @@ button {
   display: inline-flex;
   align-items: center;
   gap: 7px;
+  /* Share the ~215px summary row with the hint. The label is the primary
+     content, so it keeps its space and stays on one line while the hint (a
+     secondary annotation) yields first. */
+  flex: 0 1 auto;
+  min-width: 0;
+  white-space: nowrap;
+}
+
+.advanced-section > summary > span:first-child > .material-symbols-rounded {
+  flex: 0 0 auto;
 }
 
 .advanced-section > summary .material-symbols-rounded {
@@ -987,6 +997,12 @@ button {
   color: var(--faint);
   font-size: 10px;
   font-weight: 500;
+  /* Secondary text shrinks (and truncates) before the label wraps. */
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .advanced-section > .voice-form {
@@ -1007,7 +1023,7 @@ button {
 }
 
 .log-capture-control {
-  flex: 1 1 280px;
+  min-width: 0;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -1020,6 +1036,7 @@ button {
 }
 
 .log-capture-copy {
+  flex: 1 1 auto;
   min-width: 0;
   display: grid;
   gap: 4px;
@@ -1029,6 +1046,9 @@ button {
   color: var(--text);
   font-size: 12px;
   line-height: 1.4;
+  /* Guard against single-character columns if the copy column narrows again. */
+  overflow-wrap: break-word;
+  word-break: normal;
 }
 
 .log-switch {
@@ -1257,6 +1277,12 @@ button {
   margin-bottom: 10px;
 }
 
+.status-section__header > div {
+  /* Let the heading column shrink instead of being squeezed by the action. */
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
 .status-section__kicker {
   margin: 0 0 3px;
   color: var(--faint);
@@ -1270,12 +1296,18 @@ button {
   color: var(--text);
   font-size: 13px;
   line-height: 1.2;
+  /* Keep headings on one line in the ~215px section width. */
+  white-space: nowrap;
 }
 
 .status-detect-btn {
   width: auto;
-  min-width: 132px;
+  /* The control shares a 215px row with the heading; a fixed 132px basis
+     forced "当前运行方式" onto two lines. Hug the content instead. */
+  min-width: 0;
+  flex: 0 0 auto;
   padding-inline: 12px;
+  white-space: nowrap;
 }
 
 .resource-grid {
@@ -2614,7 +2646,14 @@ span.send-btn__icon {
 .session-manager__header { justify-content: space-between; }
 .session-manager__header h3 { margin: 2px 0 0; color: var(--shell-ink); font-size: 15px; }
 .session-manager__row input { min-width: 0; flex: 1; }
-.session-manager__actions > * { flex: 1; min-width: 0; }
+/* Two equal actions side by side. The icons are fixed-width so the labels keep
+   the rest; a bare `flex: 1` left "重建当前上下文" too narrow and wrapped it. */
+.session-manager__actions > * {
+  flex: 1 1 0;
+  min-width: 0;
+  white-space: nowrap;
+}
+.session-manager__actions .material-symbols-rounded { flex: 0 0 auto; }
 .session-manager .custom-select { width: 100%; }
 
 @media (max-width: 520px) {
@@ -3510,8 +3549,12 @@ body {
 }
 
 #logsPanel .log-actions {
+  /* Stack the capture control above the folder button. A two-column
+     `minmax(0,1fr) auto` split squeezed the control to ~105px inside the
+     ~296px console and collapsed its copy column to 13px, which made the CJK
+     label break one character per line. */
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr);
   align-items: stretch;
 }
 
@@ -3566,6 +3609,9 @@ body {
 }
 
 .pointer-follow-control > span:first-child {
+  /* min-width alone lets the label shrink to nothing; a positive flex basis
+     keeps it readable beside the switch. */
+  flex: 1 1 auto;
   min-width: 0;
   display: grid;
   gap: 4px;

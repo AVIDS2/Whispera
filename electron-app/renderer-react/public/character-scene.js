@@ -23,7 +23,8 @@
     "./vendor/grok-character/src/tricks.js",
     "./vendor/grok-character/src/fx.js",
     "./vendor/grok-character/src/eyes.js",
-    "./vendor/grok-character/src/character.js"
+    "./vendor/grok-character/src/character.js",
+    "./vendor/grok-character/src/api.js"
   ];
 
   function loadScript(src) {
@@ -48,8 +49,8 @@
     return;
   }
 
-  if (typeof window.GrokCharacter !== "function") {
-    console.error("The character renderer did not expose GrokCharacter. Falling back to the orb.");
+  if (typeof window.GrokCharacter !== "function" || typeof window.GROK?.create !== "function") {
+    console.error("The character renderer did not expose the upstream GROK API. Falling back to the orb.");
     mount.dataset.visualRenderer = "orb";
     void import("./scene.js");
     return;
@@ -116,7 +117,7 @@
   mount.appendChild(stage);
 
   const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-  const character = new window.GrokCharacter(svg, {
+  const characterApi = window.GROK.create(svg, {
     mode: "hold",
     state: "spawning",
     shape: "blob",
@@ -124,10 +125,43 @@
     scheme: "light",
     loginWrap: true,
     followPointer: true,
-    reduceMotion: reducedMotion
+    reduceMotion: reducedMotion,
+    sizePx: 320,
+    autoTricks: true
   });
-  character.setInk("#111111");
+  const character = characterApi.bot;
   character.setEyeColor("#f3efe6");
+  const fitCharacterToStage = () => {
+    const available = Math.min(stage.clientWidth, stage.clientHeight);
+    if (!available) return;
+    character.setSize(Math.min(320, Math.max(160, available * 0.86)));
+  };
+  const stageResizeObserver = typeof ResizeObserver === "function"
+    ? new ResizeObserver(fitCharacterToStage)
+    : null;
+  stageResizeObserver?.observe(stage);
+  fitCharacterToStage();
+  let configuredInk = "cosmic";
+  let configuredShape = "blob";
+  let configuredExpression = null;
+  let latestRuntimeState = "idle";
+  let configuredFollowPointer = !reducedMotion;
+  let configuredAutoTricks = true;
+  let configuredPaused = false;
+  let configuredInkMode = "preset";
+  let configuredInkFrom = "#ff8838";
+  let configuredInkTo = "#0e74e0";
+  let configuredInkAngle = 135;
+  let configuredManualHold = false;
+  let configuredPose = { turn: 17, tilt: -14, roll: 29 };
+  let configuredOffset = { tx: 0, ty: 0, spin: 0 };
+  let configuredTheme = window.__whisperaCharacterTheme === "dark" ? "dark" : "light";
+
+  const boundedNumber = (value, fallback, min, max) => {
+    const number = Number(value);
+    return Number.isFinite(number) ? Math.min(max, Math.max(min, number)) : fallback;
+  };
+  const hexColor = (value, fallback) => /^#[0-9a-f]{6}$/i.test(value || "") ? value : fallback;
 
   function createCosmicBodyVisual(target, reduceMotion) {
     const ns = "http://www.w3.org/2000/svg";
@@ -231,7 +265,8 @@
     );
     defs.append(bodyGradient, glowGradient, coreGradient, ...cloudGradients);
 
-    target.body.setAttribute("fill", `url(#${bodyGradient.id})`);
+    const cosmicFill = `url(#${bodyGradient.id})`;
+    target.body.setAttribute("fill", cosmicFill);
 
     const glowBody = target.body.cloneNode(false);
     glowBody.setAttribute("fill", `url(#${glowGradient.id})`);
@@ -329,22 +364,62 @@
     target.group.insertBefore(stars, firstOverlay);
     target.group.insertBefore(sparkles, firstOverlay);
 
+    let enabled = true;
+    let paused = false;
     let animationFrame = 0;
+
+    const stopAnimation = () => {
+      if (animationFrame) {
+        window.cancelAnimationFrame(animationFrame);
+        animationFrame = 0;
+      }
+    };
+
+    const startAnimation = () => {
+      if (enabled && !paused && !animationFrame) {
+        animationFrame = window.requestAnimationFrame(animate);
+      }
+    };
+
+    const setEnabled = (next) => {
+      enabled = Boolean(next);
+      const display = enabled ? "" : "none";
+      for (const layer of [glowBody, nebula, overlay, stars, sparkles]) {
+        layer.style.display = display;
+      }
+      target.body.setAttribute("fill", enabled ? cosmicFill : "var(--fg, #000)");
+      if (enabled) startAnimation();
+      else stopAnimation();
+    };
+
+    const setPaused = (next) => {
+      paused = Boolean(next);
+      if (paused) stopAnimation();
+      else startAnimation();
+    };
+
     let lastVisualFrame = 0;
     let lastBodyPath = target.body.getAttribute("d");
     const startedAt = performance.now();
     const animate = (now) => {
+      if (!enabled || paused) {
+        animationFrame = 0;
+        return;
+      }
       animationFrame = window.requestAnimationFrame(animate);
       if (!reduceMotion && lastVisualFrame && now - lastVisualFrame < 33) {
         return;
       }
       lastVisualFrame = now;
       const elapsed = (now - startedAt) / 1000;
+      if (enabled && target.body.getAttribute("fill") !== cosmicFill) {
+        target.body.setAttribute("fill", cosmicFill);
+      }
       if (target.body.getAttribute("d") !== lastBodyPath) {
         lastBodyPath = target.body.getAttribute("d");
         glowBody.setAttribute("d", lastBodyPath);
       }
-      if (!reduceMotion) {
+      if (enabled && !reduceMotion) {
         bodyGradient.setAttribute("gradientTransform", `rotate(${(18 + elapsed * 13.5).toFixed(2)} 0.5 0.5)`);
         cloudGradients.forEach((gradient, index) => {
           gradient.setAttribute("gradientTransform", `rotate(${(elapsed * (7 + index * 2.2)).toFixed(2)} ${cloudSpecs[index][2]} ${cloudSpecs[index][3]}) translate(${(Math.sin(elapsed * (0.8 + index * 0.13)) * 8).toFixed(2)} ${(Math.cos(elapsed * (0.66 + index * 0.09)) * 5).toFixed(2)})`);
@@ -365,11 +440,13 @@
         }
       }
     };
-    animationFrame = window.requestAnimationFrame(animate);
+    startAnimation();
 
     return {
+      setEnabled,
+      setPaused,
       destroy() {
-        window.cancelAnimationFrame(animationFrame);
+        stopAnimation();
         glowBody.remove();
         nebula.remove();
         overlay.remove();
@@ -431,6 +508,7 @@
 
   function applyState(rawState) {
     const normalized = rawState || "idle";
+    if (!configuredExpression) latestRuntimeState = normalized;
     const nextState = stateMap[normalized] || "idle";
     const stateChanged = stage.dataset.state !== nextState;
     currentRawState = normalized;
@@ -452,22 +530,117 @@
     }
   }
 
-  function handleVisualState(event) {
-    applyState(event.detail?.mode);
-    if (event.detail?.effect === "spin") character.spinOnce();
-    if (event.detail?.effect === "bounce") character.bounceOnce();
-    if (event.detail?.effect === "burst") character.burstOnce();
+  function setCharacterSettings(next = {}) {
+    configuredShape = typeof next.shape === "string" ? next.shape : configuredShape;
+    configuredInk = typeof next.color === "string" ? next.color : configuredInk;
+    configuredExpression = typeof next.expression === "string" && next.expression !== "runtime"
+      ? next.expression
+      : null;
+    configuredFollowPointer = Boolean(next.followPointer ?? configuredFollowPointer);
+    configuredAutoTricks = Boolean(next.autoTricks ?? configuredAutoTricks);
+    configuredPaused = Boolean(next.paused ?? configuredPaused);
+    configuredInkMode = next.inkMode === "linear" || next.inkMode === "radial" || next.inkMode === "preset"
+      ? next.inkMode
+      : configuredInkMode;
+    configuredInkFrom = hexColor(next.inkFrom, configuredInkFrom);
+    configuredInkTo = hexColor(next.inkTo, configuredInkTo);
+    configuredInkAngle = boundedNumber(next.inkAngle, configuredInkAngle, 0, 360);
+    configuredManualHold = Boolean(next.manualHold ?? configuredManualHold);
+    const pose = next.pose && typeof next.pose === "object" ? next.pose : {};
+    const offset = next.offset && typeof next.offset === "object" ? next.offset : {};
+    configuredPose = {
+      turn: boundedNumber(pose.turn, configuredPose.turn, -90, 90),
+      tilt: boundedNumber(pose.tilt, configuredPose.tilt, -90, 90),
+      roll: boundedNumber(pose.roll, configuredPose.roll, -90, 90)
+    };
+    configuredOffset = {
+      tx: boundedNumber(offset.tx, configuredOffset.tx, -90, 90),
+      ty: boundedNumber(offset.ty, configuredOffset.ty, -90, 90),
+      spin: boundedNumber(offset.spin, configuredOffset.spin, -180, 180)
+    };
+
+    character.setAutoTricks(configuredAutoTricks);
+    character.setPaused(configuredPaused);
+    cosmicBodyVisual?.setPaused(configuredPaused);
+    character.setShape(configuredShape);
+    character.setPose(configuredPose);
+    character.setManualOffset(configuredOffset);
+    character.setManualHold(configuredManualHold);
+    setPointerFollow(configuredFollowPointer && !configuredManualHold);
+
+    if (configuredInk === "cosmic") {
+      configuredInkMode = "preset";
+      character.setInkGrad(null);
+      character.setInk(null);
+      character.setColor("black", configuredTheme);
+      cosmicBodyVisual?.setEnabled(true);
+    } else {
+      cosmicBodyVisual?.setEnabled(false);
+      character.setInkGrad(null);
+      character.setInk(null);
+      character.setColor(configuredInk === "cosmic" ? "black" : configuredInk, configuredTheme);
+      if (configuredInkMode !== "preset") {
+        character.setInkGrad({
+          from: configuredInkFrom,
+          to: configuredInkTo,
+          angle: configuredInkAngle,
+          radial: configuredInkMode === "radial"
+        });
+      }
+    }
+
+    applyState(configuredExpression || latestRuntimeState || currentRawState);
   }
 
+  function runCharacterAction(action) {
+    if (configuredPaused || configuredManualHold) return;
+    if (action === "spin") character.spinOnce();
+    if (action === "bounce") character.bounceOnce();
+    if (action === "burst") character.burstOnce();
+  }
+
+  function handleCharacterTheme(event) {
+    configuredTheme = event.detail?.theme === "dark" ? "dark" : "light";
+    character.setInkGrad(null);
+    character.setInk(null);
+    character.setColor(configuredInk === "cosmic" ? "black" : configuredInk, configuredTheme);
+    if (configuredInk === "cosmic") {
+      configuredInkMode = "preset";
+      cosmicBodyVisual?.setEnabled(true);
+    } else {
+      cosmicBodyVisual?.setEnabled(false);
+      if (configuredInkMode !== "preset") {
+        character.setInkGrad({
+          from: configuredInkFrom,
+          to: configuredInkTo,
+          angle: configuredInkAngle,
+          radial: configuredInkMode === "radial"
+        });
+      }
+    }
+  }
+
+  function handleVisualState(event) {
+    if (typeof event.detail?.mode === "string") latestRuntimeState = event.detail.mode;
+    if (!configuredExpression && !configuredPaused && !configuredManualHold) applyState(event.detail?.mode);
+    if (!configuredPaused && !configuredManualHold && event.detail?.effect === "spin") character.spinOnce();
+    if (!configuredPaused && !configuredManualHold && event.detail?.effect === "bounce") character.bounceOnce();
+    if (!configuredPaused && !configuredManualHold && event.detail?.effect === "burst") character.burstOnce();
+  }
+
+  const handleCharacterSettings = (event) => setCharacterSettings(event.detail || {});
+  const handleCharacterAction = (event) => runCharacterAction(event.detail?.action);
+
   function handleVisibilityChange() {
-    character.setPaused(document.hidden);
+    cosmicBodyVisual?.setPaused(document.hidden || configuredPaused);
+    character.setPaused(document.hidden || configuredPaused);
   }
 
   let pointerRestoreState = null;
   let pointerMoved = false;
 
   function handlePointerDown(event) {
-    if (event.button !== 0) return;
+    if (event.button !== 0 || configuredPaused || configuredManualHold) return;
     pointerRestoreState = currentRawState;
     pointerMoved = false;
     stage.setPointerCapture?.(event.pointerId);
@@ -497,6 +670,9 @@
   function cleanup() {
     clearSettleTimer();
     window.removeEventListener("whispera:orb-state", handleVisualState);
+    window.removeEventListener("whispera:character-settings", handleCharacterSettings);
+    window.removeEventListener("whispera:character-action", handleCharacterAction);
+    window.removeEventListener("whispera:character-theme", handleCharacterTheme);
     window.removeEventListener("beforeunload", cleanup);
     document.removeEventListener("visibilitychange", handleVisibilityChange);
     stage.removeEventListener("pointerdown", handlePointerDown);
@@ -506,11 +682,15 @@
     window.removeEventListener("pointermove", handleGazePointerMove, true);
     window.removeEventListener("mousemove", handleGazePointerMove, true);
     document.documentElement.removeEventListener("pointerleave", clearGazePointer);
+    stageResizeObserver?.disconnect();
     cosmicBodyVisual?.destroy();
     character.destroy();
   }
 
   window.addEventListener("whispera:orb-state", handleVisualState);
+  window.addEventListener("whispera:character-settings", handleCharacterSettings);
+  window.addEventListener("whispera:character-action", handleCharacterAction);
+  window.addEventListener("whispera:character-theme", handleCharacterTheme);
   window.addEventListener("beforeunload", cleanup);
   document.addEventListener("visibilitychange", handleVisibilityChange);
   stage.addEventListener("pointerdown", handlePointerDown);
@@ -526,9 +706,14 @@
 
   window.__whisperaVisual = Object.freeze({
     getRenderer: () => "character",
+    mount,
+    destroy: cleanup,
     getState: () => character.snapshot(),
+    setCharacterSettings,
+    runCharacterAction,
     setPointerFollow,
     getPointerState: () => ({ enabled: pointerFollowEnabled, lastPointerAt })
   });
+  setCharacterSettings(window.__whisperaCharacterSettings || {});
   window.dispatchEvent(new CustomEvent("whispera:visual-ready"));
 })();

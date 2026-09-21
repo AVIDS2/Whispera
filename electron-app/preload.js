@@ -40,5 +40,9 @@ contextBridge.exposeInMainWorld("desktopApp", {
   getAssetsRoot: () => ipcRenderer.invoke("assets:get-root"),
   chooseAssetsRoot: () => ipcRenderer.invoke("assets:choose-root"),
   setAssetsRoot: (assetsRoot) => ipcRenderer.invoke("assets:set-root", assetsRoot),
-  clearAssetsRoot: () => ipcRenderer.invoke("assets:clear-root")
+  clearAssetsRoot: () => ipcRenderer.invoke("assets:clear-root"),
+  listJarvisSessions: () => ipcRenderer.invoke("jarvis:list-sessions"),
+  createJarvisSession: () => ipcRenderer.invoke("jarvis:create-session"),
+  renameJarvisSession: (sessionId, name) => ipcRenderer.invoke("jarvis:rename-session", sessionId, name),
+  rebaseJarvisSession: (sessionId) => ipcRenderer.invoke("jarvis:rebase-session", sessionId)
 });

@@ -3,8 +3,14 @@ const { spawn, spawnSync } = require("child_process");
 const fs = require("fs");
 const path = require("path");
 
+// 8011 is upstream Whispera's standalone default. The Jarvis launcher and
+// supervisor both use 8111 and pass it through MINIMIND_BACKEND_* explicitly
+// (see jarvis/.env.example), so this fallback only applies to a bare checkout.
 const BACKEND_HTTP_BASE = process.env.MINIMIND_BACKEND_HTTP_BASE || "http://127.0.0.1:8011";
-const BACKEND_WS_URL = process.env.MINIMIND_BACKEND_WS_URL || "ws://127.0.0.1:8011/ws/realtime";
+// Derive the socket URL from the HTTP base when it is not given explicitly, so
+// changing one port cannot leave the renderer dialing a stale one.
+const BACKEND_WS_URL = process.env.MINIMIND_BACKEND_WS_URL
+  || `${BACKEND_HTTP_BASE.replace(/^http/, "ws").replace(/\/+$/, "")}/ws/realtime`;
 const LLAMA_HTTP_BASE = process.env.MINIMIND_LLM_BASE_URL || "http://127.0.0.1:8080";
 const JARVIS_BRIDGE_URL = process.env.MINIMIND_JARVIS_BRIDGE_URL || "";
 const JARVIS_BRIDGE_MODEL = process.env.MINIMIND_JARVIS_BRIDGE_MODEL || "mimo-v2.5";
@@ -14,6 +20,10 @@ const JARVIS_REACT_DEV_URL = process.env.JARVIS_REACT_DEV_URL || "";
 const disableHardwareGpu = /^(1|true|yes)$/i.test(process.env.JARVIS_DISABLE_GPU || "0");
 const MEMORY_ENABLED = !/^(0|false|no)$/i.test(process.env.MINIMIND_MEMORY_ENABLED || "0");
 const MEMORY_EMBEDDER_HTTP_BASE = process.env.MINIMIND_MEMORY_EMBEDDER_BASE_URL || "http://127.0.0.1:8081";
+const configuredRealtimeLlmTimeoutSeconds = Number(process.env.MINIMIND_LLM_TIMEOUT_SECONDS || "75");
+const REALTIME_LLM_TIMEOUT_SECONDS = Number.isFinite(configuredRealtimeLlmTimeoutSeconds)
+  ? Math.max(10, configuredRealtimeLlmTimeoutSeconds)
+  : 75;
 const DEV_REPO_ROOT = path.resolve(__dirname, "..");
 const PACKAGED_BUNDLE_ROOT = path.join(process.resourcesPath, "app-bundle");
 const PACKAGED_APP_ROOT = path.dirname(process.execPath);
@@ -879,12 +889,19 @@ async function checkMemoryReady() {
   return result.ok ? result : null;
 }
 
-async function checkRealtimeReady() {
+async function checkRealtimeReady(expectedTimeoutSeconds = null) {
   const result = await fetchJson(`${backendEndpoint.origin}/health`);
   if (!result.ok) {
     return null;
   }
   if (result.data && result.data.upstream_ok === false) {
+    return null;
+  }
+  if (
+    expectedTimeoutSeconds !== null
+    && (!Number.isFinite(Number(result.data?.llm_timeout_seconds))
+      || Math.abs(Number(result.data.llm_timeout_seconds) - expectedTimeoutSeconds) > 0.1)
+  ) {
     return null;
   }
   return result;
@@ -1081,6 +1098,8 @@ function buildRealtimeArgs(pythonExecutable, llmOptions) {
     asrModelPath,
     "--asr-device",
     process.env.MINIMIND_ASR_DEVICE || "cuda",
+    "--llm-timeout-seconds",
+    String(REALTIME_LLM_TIMEOUT_SECONDS),
     "--vad-path",
     vadModelPath,
     "--llm-base-url",
@@ -1171,15 +1190,26 @@ async function startVoiceServices(ttsOptions = null) {
         }
       }
 
-      let realtimeReady = await checkRealtimeReady();
+      let realtimeReady = await checkRealtimeReady(REALTIME_LLM_TIMEOUT_SECONDS);
       if (realtimeReady) {
         sendServiceEvent("service.ready", { service: "realtime", mode: "external", url: backendEndpoint.origin });
       } else {
+        if (isChildRunning(managedServices.realtime)) {
+          serviceExits.realtime = null;
+          await killProcessTree("realtime", managedServices.realtime);
+          managedServices.realtime = null;
+          serviceExits.realtime = null;
+        }
         if (!isChildRunning(managedServices.realtime)) {
           const { command, args, env } = buildRealtimeArgs(pythonExecutable, llmOptions);
           spawnManagedService("realtime", command, args, REPO_ROOT, env);
         }
-        realtimeReady = await waitForReady("realtime backend", "realtime", checkRealtimeReady, () => managedServices.realtime);
+        realtimeReady = await waitForReady(
+          "realtime backend",
+          "realtime",
+          () => checkRealtimeReady(REALTIME_LLM_TIMEOUT_SECONDS),
+          () => managedServices.realtime,
+        );
         sendServiceEvent("service.ready", { service: "realtime", mode: "managed", url: backendEndpoint.origin });
       }
 
@@ -1305,12 +1335,12 @@ function showMainWindow() {
 
 function getJarvisSessionId() {
   const sessionId = String(loadConfig().jarvis?.sessionId || "");
-  return /^jarvis-[a-f0-9-]{36}$/i.test(sessionId) ? sessionId : null;
+  return /^jarvis-[A-Za-z0-9._-]+$/.test(sessionId) ? sessionId : null;
 }
 
 function saveJarvisSessionId(sessionId) {
   const normalized = String(sessionId || "");
-  if (!/^jarvis-[a-f0-9-]{36}$/i.test(normalized)) {
+  if (!/^jarvis-[A-Za-z0-9._-]+$/.test(normalized)) {
     return false;
   }
   const config = loadConfig();
@@ -1352,6 +1382,61 @@ async function setRealtimeSleeping(sleeping) {
     throw new Error(detail || result.error || `无法切换待机状态（HTTP ${result.status || "连接失败"}）`);
   }
   return result.data;
+}
+
+async function requestJarvisBridge(route, options = {}) {
+  if (!JARVIS_BRIDGE_URL) {
+    throw new Error("Jarvis bridge is not configured");
+  }
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 15_000);
+  try {
+    const response = await fetch(`${JARVIS_BRIDGE_URL.replace(/\/+$/, "")}${route}`, {
+      ...options,
+      headers: {
+        Accept: "application/json",
+        ...(options.headers || {}),
+      },
+      signal: controller.signal,
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      throw new Error(data?.error?.message || `Bridge request failed with HTTP ${response.status}`);
+    }
+    return data;
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+function jarvisSessionRoute(sessionId, suffix = "") {
+  const normalized = String(sessionId || "").trim();
+  if (!/^jarvis-[A-Za-z0-9._-]+$/.test(normalized)) {
+    throw new Error("无效的会话 ID");
+  }
+  return `/v1/sessions/${encodeURIComponent(normalized)}${suffix}`;
+}
+
+async function listJarvisSessions() {
+  return requestJarvisBridge("/v1/sessions");
+}
+
+async function createJarvisSession() {
+  return requestJarvisBridge("/v1/sessions", { method: "POST" });
+}
+
+async function renameJarvisSession(sessionId, name) {
+  const normalized = String(name || "").trim();
+  if (!normalized) throw new Error("会话名称不能为空");
+  return requestJarvisBridge(jarvisSessionRoute(sessionId), {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ name: normalized.slice(0, 120) }),
+  });
+}
+
+async function rebaseJarvisSession(sessionId) {
+  return requestJarvisBridge(jarvisSessionRoute(sessionId, "/rebase"), { method: "POST" });
 }
 
 function createTray() {
@@ -1443,6 +1528,10 @@ function createWindow() {
     if (isMainFrame && errorCode !== -3) {
       scheduleRendererRecovery(`load:${errorCode}`);
     }
+  });
+
+  mainWindow.webContents.on("console-message", (_event, level, message, line, sourceId) => {
+    writeElectronDiagnostic("renderer.console", { level, message, line, sourceId });
   });
 
   mainWindow.webContents.on("unresponsive", () => {
@@ -1705,6 +1794,10 @@ app.whenReady().then(() => {
 
     showMainWindow();
   });
+  ipcMain.handle("jarvis:list-sessions", () => listJarvisSessions());
+  ipcMain.handle("jarvis:create-session", () => createJarvisSession());
+  ipcMain.handle("jarvis:rename-session", (_event, sessionId, name) => renameJarvisSession(sessionId, name));
+  ipcMain.handle("jarvis:rebase-session", (_event, sessionId) => rebaseJarvisSession(sessionId));
   ipcMain.handle("jarvis:get-session-id", () => getJarvisSessionId());
   ipcMain.handle("jarvis:set-session-id", (_event, sessionId) => saveJarvisSessionId(sessionId));
 });
