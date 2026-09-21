@@ -90,4 +90,11 @@ class LocalLLMClient:
     def close_stream(stream) -> None:
         close = getattr(stream, "close", None)
         if callable(close):
-            close()
+            try:
+                close()
+            except ValueError:
+                # A timed-out asyncio wait may leave the synchronous generator
+                # running in its executor thread. Its eventual result is
+                # discarded, but closing it from the event-loop thread must
+                # not skip request-state cleanup.
+                return

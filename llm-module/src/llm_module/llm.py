@@ -8,6 +8,13 @@ from pathlib import Path
 from typing import Any, Dict, Generator, Iterable, List, Optional
 
 
+# This prompt belongs to the standalone local-llama path: llm-module talking to
+# llama-server. In the Jarvis desktop product the realtime backend points
+# ``--llm-base-url`` at the Jarvis Pi bridge instead, and ``bridge.mjs`` rebuilds
+# every turn from the last user message alone. Pi owns the system prompt on that
+# path, so nothing below is sent to the model there. Jarvis character, language
+# and spoken-output rules live in ``jarvis/.pi/APPEND_SYSTEM.md``; edit this file
+# only when changing standalone Whispera behaviour.
 _BUILTIN_DEFAULT_SYSTEM_PROMPT = (
     "你正在进行实时语音对话。\n"
     "这不是写作，不是客服，不是课堂讲解，而是一次自然、真实的当面交流。\n"
@@ -149,7 +156,14 @@ def resolve_system_prompt(system_prompt: Optional[str], prompt_preset: str = DEF
 
 def _extract_error_message(payload: Any) -> str:
     if isinstance(payload, dict):
-        message = payload.get("message") or payload.get("code") or payload.get("type")
+        message = payload.get("message")
+        code = payload.get("code") or payload.get("error_code")
+        if message and code:
+            # Keep the machine-readable provider code in the compatibility
+            # client's exception text so downstream adapters can preserve
+            # terminal-vs-retryable semantics across the SSE boundary.
+            return f"Provider code: {code}; {message}"
+        message = message or code or payload.get("type")
         if message:
             return str(message)
         return json.dumps(payload, ensure_ascii=False)

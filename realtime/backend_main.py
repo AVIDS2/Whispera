@@ -188,6 +188,7 @@ class RealtimeAppConfig:
     llm_base_url: str = "http://127.0.0.1:8080"
     llm_model: str | None = None
     llm_api_key: str | None = None
+    llm_timeout_seconds: float = 75.0
     asr_mode: str = "local"
     asr_model_path: str = str(REPO_ROOT / "model" / "SenseVoiceSmall")
     asr_device: str = "cuda"
@@ -261,6 +262,7 @@ class RealtimeRuntime:
                 base_url=config.llm_base_url,
                 model=config.llm_model,
                 api_key=config.llm_api_key,
+                timeout=config.llm_timeout_seconds,
             )
         )
         if config.asr_mode == "cloud":
@@ -371,6 +373,46 @@ def _decode_pcm16(audio_bytes: bytes) -> np.ndarray:
 def _clean_text(value: Any) -> str | None:
     text = str(value or "").strip()
     return text or None
+
+
+def _assistant_error_payload(error: BaseException, *, code: str | None = None) -> dict[str, Any]:
+    """Map provider failures to a stable realtime error contract."""
+
+    raw = str(error or "").strip()
+    lowered = raw.lower()
+    normalized_code = code
+    if normalized_code is None:
+        if "content_filter" in lowered or "finish_reason: content_filter" in lowered:
+            normalized_code = "content_filter"
+        elif isinstance(error, TimeoutError) or "timed out" in lowered or "timeout" in lowered or "超时" in raw:
+            normalized_code = "timeout"
+        elif "connection" in lowered or "network" in lowered or "socket" in lowered:
+            normalized_code = "transport"
+        elif "upstream" in lowered or any(status in lowered for status in ("500", "502", "503", "504")):
+            normalized_code = "upstream"
+        elif "no speakable" in lowered:
+            normalized_code = "empty_response"
+        else:
+            normalized_code = "unknown"
+
+    messages = {
+        "content_filter": "模型拒绝了这次请求，可能触发了内容安全策略。请换一种说法，或切换到新会话。",
+        "timeout": "模型响应超时，本次请求已结束。请重试，或先切换到新会话。",
+        "transport": "模型连接中断，本次请求已结束。请检查网络后重试。",
+        "upstream": "模型服务暂时不可用，本次请求已结束。请稍后重试。",
+        "empty_response": "模型没有返回可播报文本，本次请求已结束。",
+        "asr": "语音识别失败，本次请求已结束。",
+        "tts": "语音播报失败，文本回应仍可能已经生成。",
+    }
+    retryable = normalized_code not in {"content_filter"}
+    payload: dict[str, Any] = {
+        "code": normalized_code,
+        "retryable": retryable,
+        "message": messages.get(normalized_code, raw or "实时服务返回了一个未分类错误。"),
+    }
+    if normalized_code not in messages and raw:
+        payload["detail"] = raw[:500]
+    return payload
 
 
 def _enqueue_assistant_speak(
@@ -510,6 +552,7 @@ def create_app(config: RealtimeAppConfig | None = None):
             "upstream_models": models,
             "llm_base_url": config.llm_base_url,
             "llm_model": config.llm_model,
+            "llm_timeout_seconds": config.llm_timeout_seconds,
             "error_message": error_message,
             "asr_model_path": config.asr_model_path,
             "asr_device": config.asr_device,
@@ -751,6 +794,7 @@ def create_app(config: RealtimeAppConfig | None = None):
         async def run_text_request(
             user_text: str,
             turn_id: str | None = None,
+            request_id: str | None = None,
             tts_options: TTSRequestOptions | None = None,
             turn_timing: dict[str, float | None] | None = None,
             proactive_text: str | None = None,
@@ -759,7 +803,9 @@ def create_app(config: RealtimeAppConfig | None = None):
         ) -> None:
             stream = None
             full_text = ""
-            request_id = f"req-{uuid.uuid4().hex[:8]}"
+            request_id = str(request_id or f"req-{uuid.uuid4().hex[:8]}").strip()[:128]
+            if not request_id:
+                request_id = f"req-{uuid.uuid4().hex[:8]}"
             segmenter = StreamingTextSegmenter()
             tts_queue: asyncio.Queue[str | None] = asyncio.Queue()
             spoken_segments: set[str] = set()
@@ -977,7 +1023,7 @@ def create_app(config: RealtimeAppConfig | None = None):
                                 "type": "assistant.audio.error",
                                 "assistant_request_id": request_id,
                                 "turn_id": turn_id,
-                                "message": str(exc),
+                                **_assistant_error_payload(exc, code="tts"),
                             }
                         )
                     finally:
@@ -1046,9 +1092,23 @@ def create_app(config: RealtimeAppConfig | None = None):
                 timing["llm_request_started_at"] = perf_counter()
                 log_timing("llm.request_started", timing["llm_request_started_at"])
                 stream = runtime.llm.start_stream(messages, memory_context=memory_context, session_id=session_id)
+
+                async def next_llm_item() -> tuple[bool, Any]:
+                    elapsed = perf_counter() - float(timing["llm_request_started_at"])
+                    remaining = float(runtime.config.llm_timeout_seconds) - elapsed
+                    if remaining <= 0:
+                        raise TimeoutError("LLM request deadline exceeded")
+                    try:
+                        return await asyncio.wait_for(
+                            asyncio.to_thread(_next_stream_item, stream),
+                            timeout=remaining,
+                        )
+                    except asyncio.TimeoutError as exc:
+                        raise TimeoutError("LLM request deadline exceeded") from exc
+
                 reasoning_text = ""
                 while True:
-                    done, delta = await asyncio.to_thread(_next_stream_item, stream)
+                    done, delta = await next_llm_item()
                     if done:
                         break
                     if interrupt_event.is_set():
@@ -1094,24 +1154,32 @@ def create_app(config: RealtimeAppConfig | None = None):
                             )
                         await tts_queue.put(chunk)
                 if not full_text.strip() and reasoning_text.strip() and not interrupt_event.is_set():
+                    error_payload = _assistant_error_payload(
+                        RuntimeError("LLM produced reasoning tokens but no speakable text."),
+                        code="empty_response",
+                    )
                     await send_json(
                         {
                             "type": "assistant.error",
                             "request_id": request_id,
                             "turn_id": turn_id,
-                            "message": "LLM produced reasoning tokens but no speakable text. Thinking mode may still be enabled.",
+                            **error_payload,
                         }
                     )
                     await tts_queue.put(None)
                     await tts_task
                     return
                 if not full_text.strip() and not interrupt_event.is_set():
+                    error_payload = _assistant_error_payload(
+                        RuntimeError("The agent turn ended without a speakable response."),
+                        code="empty_response",
+                    )
                     await send_json(
                         {
                             "type": "assistant.error",
                             "request_id": request_id,
                             "turn_id": turn_id,
-                            "message": "The agent turn ended without a speakable response.",
+                            **error_payload,
                         }
                     )
                     await tts_queue.put(None)
@@ -1177,8 +1245,57 @@ def create_app(config: RealtimeAppConfig | None = None):
                             )
 
                     asyncio.create_task(save_memory_turn())
+            except asyncio.CancelledError:
+                if interrupt_event.is_set():
+                    with contextlib.suppress(BaseException):
+                        await send_json(
+                            {
+                                "type": "assistant.completed",
+                                "request_id": request_id,
+                                "turn_id": turn_id,
+                                "interrupted": True,
+                                "text": full_text,
+                            }
+                        )
+                raise
             except Exception as exc:
-                await send_json({"type": "assistant.error", "request_id": request_id, "turn_id": turn_id, "message": str(exc)})
+                if interrupt_event.is_set():
+                    logger.info(
+                        "Assistant request interrupted during provider shutdown | request_id=%s | turn_id=%s",
+                        request_id,
+                        turn_id,
+                    )
+                    with contextlib.suppress(WebSocketDisconnect, RuntimeError):
+                        await send_json(
+                            {
+                                "type": "assistant.completed",
+                                "request_id": request_id,
+                                "turn_id": turn_id,
+                                "interrupted": True,
+                                "text": full_text,
+                            }
+                        )
+                    return
+                error_payload = _assistant_error_payload(
+                    exc,
+                    code="timeout" if isinstance(exc, TimeoutError) else None,
+                )
+                interrupt_event.set()
+                if error_payload["code"] == "timeout":
+                    # Closing a cancelled worker cannot always close the HTTP
+                    # response that is still blocked in its executor thread.
+                    # Abort the owning Pi turn as well, otherwise the next
+                    # user message can receive a misleading "still running".
+                    with contextlib.suppress(Exception):
+                        await asyncio.to_thread(runtime.llm.abort_session, session_id)
+                logger.warning(
+                    "Assistant request failed | request_id=%s | turn_id=%s | code=%s | error=%s",
+                    request_id,
+                    turn_id,
+                    error_payload["code"],
+                    str(exc),
+                )
+                await send_json({"type": "assistant.error", "request_id": request_id, "turn_id": turn_id, **error_payload})
             finally:
                 if not tts_task.done():
                     await tts_queue.put(None)
@@ -1186,7 +1303,8 @@ def create_app(config: RealtimeAppConfig | None = None):
                     with contextlib.suppress(asyncio.CancelledError, Exception):
                         await tts_task
                 if stream is not None:
-                    runtime.llm.close_stream(stream)
+                    with contextlib.suppress(Exception):
+                        runtime.llm.close_stream(stream)
                 vad_session.generating = False
                 vad_session.interrupt = False
                 state.active_request_id = None
@@ -1268,7 +1386,7 @@ def create_app(config: RealtimeAppConfig | None = None):
             except Exception as exc:
                 capture_error = str(exc)
                 vad_session.generating = False
-                await send_json({"type": "asr.error", "turn_id": turn_id, "message": str(exc)})
+                await send_json({"type": "asr.error", "turn_id": turn_id, **_assistant_error_payload(exc, code="asr")})
             else:
                 handed_off_to_llm = True
                 await run_text_request(
@@ -1580,7 +1698,16 @@ def create_app(config: RealtimeAppConfig | None = None):
                         await send_json({"type": "error", "message": "assistant request is still running"})
                         continue
                     request_options = _build_tts_options(message, session_tts_options)
-                    active_task = track_active_task(asyncio.create_task(run_text_request(text, tts_options=request_options)))
+                    requested_request_id = str(message.get("request_id") or "").strip()[:128] or None
+                    active_task = track_active_task(
+                        asyncio.create_task(
+                            run_text_request(
+                                text,
+                                request_id=requested_request_id,
+                                tts_options=request_options,
+                            )
+                        )
+                    )
                     continue
 
                 await send_json({"type": "error", "message": f"unsupported message type: {message_type}"})
@@ -1609,6 +1736,11 @@ def parse_args() -> RealtimeAppConfig:
     parser.add_argument("--port", default=8011, type=int)
     parser.add_argument("--llm-base-url", default="http://127.0.0.1:8080")
     parser.add_argument("--llm-model", default=None)
+    parser.add_argument(
+        "--llm-timeout-seconds",
+        default=float(os.getenv("MINIMIND_LLM_TIMEOUT_SECONDS", "75")),
+        type=float,
+    )
     # API key is read from MINIMIND_LLM_API_KEY (env) rather than a CLI flag so
     # the secret does not leak into process listings or service launch logs.
     parser.add_argument("--asr-mode", choices=("local", "cloud"), default=os.getenv("MINIMIND_ASR_MODE", "local"))
@@ -1703,6 +1835,7 @@ def parse_args() -> RealtimeAppConfig:
         llm_base_url=args.llm_base_url,
         llm_model=args.llm_model,
         llm_api_key=(os.getenv("MINIMIND_LLM_API_KEY") or "").strip() or None,
+        llm_timeout_seconds=max(10.0, args.llm_timeout_seconds),
         asr_mode=args.asr_mode,
         asr_model_path=args.asr_model_path,
         asr_device=args.asr_device,
