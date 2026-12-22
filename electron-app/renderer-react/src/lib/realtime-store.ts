@@ -13,6 +13,7 @@ export type ConversationMessage = {
   role: MessageRole
   text: string
   createdAt: number
+  tool?: { name: string; status: string }
   streaming?: boolean
   error?: boolean
 }
@@ -119,7 +120,7 @@ const emptyBackend: BackendConfig = {
   asrMode: "cloud",
   ttsMode: "cloud",
   llmMode: "bridge",
-  llmModel: "mimo-v2.5",
+  llmModel: "",
   wakeWordPhrase: "小爱同学",
   assistantName: "实时语音助手",
 }
@@ -202,7 +203,10 @@ class RealtimeStore {
   private micStream: MediaStream | null = null
   private micContext: AudioContext | null = null
   private micSource: MediaStreamAudioSourceNode | null = null
-  private micProcessor: ScriptProcessorNode | null = null
+  private micProcessor: ScriptProcessorNode | AudioWorkletNode | null = null
+  private playbackEpoch = 0
+  private lastTimedRequest = ""
+  private speechEndAt: number | null = null
   private playbackContext: AudioContext | null = null
   private playbackAnalyser: AnalyserNode | null = null
   private playbackNextTime = 0
@@ -303,7 +307,9 @@ class RealtimeStore {
       : options.text || currentText
 
     if (this.currentAssistantId) {
+      const tool = this.state.messages.find((item) => item.id === this.currentAssistantId)?.tool
       this.updateMessage(this.currentAssistantId, {
+        ...(tool?.status === "调用中" ? { tool: { ...tool, status: "结果未确认" } } : {}),
         text,
         streaming: false,
         error: options.error,
@@ -537,17 +543,29 @@ class RealtimeStore {
     const context = new AudioContext({ sampleRate: SAMPLE_RATE })
     await context.resume()
     const source = context.createMediaStreamSource(stream)
-    const processor = context.createScriptProcessor(4096, 1, 1)
-    processor.onaudioprocess = (event) => {
-      if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return
-      const input = event.inputBuffer.getChannelData(0)
-      const samples = resamplePcm(input, context.sampleRate, SAMPLE_RATE)
-      const pcm = new Int16Array(samples.length)
-      for (let index = 0; index < samples.length; index += 1) {
-        const sample = Math.max(-1, Math.min(1, samples[index]))
-        pcm[index] = sample < 0 ? sample * 32768 : sample * 32767
+    let processor: AudioWorkletNode | ScriptProcessorNode
+    const send = (buffer: ArrayBuffer) => {
+      if (this.micContext === context && this.ws?.readyState === WebSocket.OPEN) this.ws.send(buffer)
+    }
+    try {
+      if (context.sampleRate !== SAMPLE_RATE) throw new Error("resampling required")
+      await context.audioWorklet.addModule(new URL("./pcm-capture.js", document.baseURI).href)
+      const worklet = new AudioWorkletNode(context, "pcm-capture")
+      worklet.port.onmessage = (event) => send(event.data)
+      processor = worklet
+    } catch (error) {
+      console.warn("Using legacy microphone capture", error)
+      const fallback = context.createScriptProcessor(512, 1, 1)
+      fallback.onaudioprocess = (event) => {
+        const samples = resamplePcm(event.inputBuffer.getChannelData(0), context.sampleRate, SAMPLE_RATE)
+        const pcm = new Int16Array(samples.length)
+        for (let i = 0; i < samples.length; i++) {
+          const sample = Math.max(-1, Math.min(1, samples[i]))
+          pcm[i] = sample * (sample < 0 ? 32768 : 32767)
+        }
+        send(pcm.buffer)
       }
-      this.ws.send(pcm.buffer)
+      processor = fallback
     }
     source.connect(processor)
     processor.connect(context.destination)
@@ -688,6 +706,7 @@ class RealtimeStore {
       case "session.ready":
       case "server.ready":
         this.update({
+          ...(message.llm_model ? { backend: { ...this.state.backend, llmModel: String(message.llm_model) } } : {}),
           connection: "live",
           serviceReady: true,
           phase: this.state.sleeping ? "sleeping" : "listening",
@@ -702,16 +721,39 @@ class RealtimeStore {
           this.update({ phase: "listening", visualState: "listening" })
         }
         break
+      case "asr.partial": {
+        const text = String(message.text || "").trim()
+        if (!text) break
+        if (this.state.messages.some((item) => item.id === this.currentUserId && item.streaming)) {
+          this.updateMessage(this.currentUserId, { text })
+        } else {
+          this.currentUserId = this.appendMessage("user", text, { streaming: true })
+        }
+        break
+      }
       case "asr.started":
-        this.currentUserId = this.appendMessage("user", "正在识别…", { streaming: true })
+        this.speechEndAt = performance.now() - Number(message.since_user_done_ms || 0)
+        if (!this.state.messages.some((item) => item.id === this.currentUserId && item.streaming)) {
+          this.currentUserId = this.appendMessage("user", "正在识别…", { streaming: true })
+        }
         this.update({ phase: "asr", visualState: "dictating" })
         break
+      case "asr.ignored":
       case "asr.completed":
       case "user_text":
         {
           const text = String(message.text || "")
+          if (!text.trim()) {
+            if (this.state.phase === "asr") {
+              const messages = this.state.messages.filter((item) => item.id !== this.currentUserId)
+              this.currentUserId = null
+              this.speechEndAt = null
+              this.update({ messages, phase: "listening", visualState: "idle" })
+            }
+            break
+          }
           this.updateMessage(this.currentUserId, { text, streaming: false })
-          if (text) this.update({ lastUserText: text })
+          this.update({ lastUserText: text })
         }
         this.update({ phase: "thinking", visualState: "thinking" })
         break
@@ -739,7 +781,7 @@ class RealtimeStore {
         break
       case "assistant.audio.chunk":
         if (!this.acceptsAssistantEvent(message)) break
-        void this.playChunk(String(message.data || ""), Number(message.sample_rate || 44_100))
+        void this.playChunk(String(message.data || ""), Number(message.sample_rate || 44_100), assistantRequestId(message) || "")
         break
       case "assistant.audio.completed":
         if (!this.acceptsAssistantEvent(message)) break
@@ -777,6 +819,16 @@ class RealtimeStore {
         break
       case "visual.state":
         {
+          if (message.assistant_request_id && !this.acceptsAssistantEvent(message)) break
+          const tool = String(message.source || "")
+          const name = new Map([
+            ["netease_music", "网易云音乐"], ["screen_snapshot", "屏幕截图"],
+            ["screen_state", "屏幕状态"], ["screen_action", "桌面操作"], ["delegate_task", "任务委派"],
+          ]).get(tool)
+          if (name && this.currentAssistantId && message.assistant_request_id) {
+            const status = message.phase === "error" ? "调用失败" : message.phase === "completed" ? "调用结束" : "调用中"
+            this.updateMessage(this.currentAssistantId, { tool: { name, status } })
+          }
           const mode = String(message.mode || message.state || "idle")
           this.update({ visualState: mode })
           window.dispatchEvent(new CustomEvent("whispera:orb-state", { detail: { ...message, mode } }))
@@ -887,6 +939,7 @@ class RealtimeStore {
       || this.state.phase === "speaking"
       || this.interruptPending
     if (!normalized || responseBusy || !this.ws || this.ws.readyState !== WebSocket.OPEN) return false
+    this.speechEndAt = null
     const requestId = makeRequestId()
     this.currentUserId = this.appendMessage("user", normalized)
     this.currentAssistantId = null
@@ -953,10 +1006,12 @@ class RealtimeStore {
     }
   }
 
-  private async playChunk(data: string, sampleRate: number) {
+  private async playChunk(data: string, sampleRate: number, requestId: string) {
     if (!data) return
+    const epoch = this.playbackEpoch
+    const speechEnd = this.speechEndAt
     await this.ensurePlayback()
-    if (!this.playbackContext) return
+    if (!this.playbackContext || epoch !== this.playbackEpoch) return
     const pcm = decodeBase64PcmF32(data)
     if (!pcm.length) return
     const buffer = this.playbackContext.createBuffer(1, pcm.length, sampleRate)
@@ -971,10 +1026,18 @@ class RealtimeStore {
     }
     const startAt = Math.max(this.playbackContext.currentTime + 0.02, this.playbackNextTime || 0)
     source.start(startAt)
+    if (requestId && requestId !== this.lastTimedRequest && speechEnd !== null && this.ws?.readyState === WebSocket.OPEN) {
+      this.lastTimedRequest = requestId
+      this.speechEndAt = null
+      const delay = startAt - this.playbackContext.currentTime + (this.playbackContext.outputLatency || 0)
+      this.ws.send(JSON.stringify({ type: "playback.scheduled", request_id: requestId,
+        estimated_playback_ms: Math.round(performance.now() - speechEnd + delay * 1000) }))
+    }
     this.playbackNextTime = startAt + buffer.duration
   }
 
   private stopPlayback() {
+    this.playbackEpoch++
     for (const source of this.playbackSources) {
       try { source.stop() } catch { /* already ended */ }
     }
@@ -984,7 +1047,8 @@ class RealtimeStore {
 
   private async releaseMicrophone() {
     this.micProcessor?.disconnect()
-    if (this.micProcessor) this.micProcessor.onaudioprocess = null
+    if (this.micProcessor && "port" in this.micProcessor) this.micProcessor.port.close()
+    else if (this.micProcessor) this.micProcessor.onaudioprocess = null
     this.micSource?.disconnect()
     if (this.micContext && this.micContext.state !== "closed") await this.micContext.close().catch(() => undefined)
     this.micStream?.getTracks().forEach((track) => track.stop())

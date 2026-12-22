@@ -36,6 +36,8 @@ from .session_manager import RealtimeSessionState
 from .text_segmenter import StreamingTextSegmenter
 from .turn_capture import TurnCaptureRecorder
 from .tts_types import TTSRequestOptions, TTSRuntimeConfig
+from .smart_turn import PauseDetector
+from .streaming_voice import StreamingRecognizer, RouterSpeech
 from .vad_session import RealtimeSession, VADConfig, VADTurnTiming
 from .wakeword import WakeWordDetector
 
@@ -138,6 +140,7 @@ class TurnTimingRecorder:
         "llm_first_text_to_first_segment_ms",
         "tts_request_to_first_audio_ms",
         "total_to_first_audio_ms",
+        "estimated_playback_ms",
         "interrupt_ack_ms",
     )
 
@@ -147,7 +150,7 @@ class TurnTimingRecorder:
         self._recent: list[dict[str, Any]] = []
 
     def record(self, payload: dict[str, Any]) -> None:
-        if payload.get("stage") not in {"turn.first_audio_summary", "interrupt.ack"}:
+        if payload.get("stage") not in {"turn.first_audio_summary", "interrupt.ack", "playback.scheduled"}:
             return
         item = {"recorded_at": datetime.now(timezone.utc).isoformat(), **payload}
         with self._lock:
@@ -225,6 +228,8 @@ def _build_tts_service(config: RealtimeAppConfig) -> tuple["VoxCpmTtsService | N
 
     if config.tts_mode == "cloud":
         try:
+            if os.getenv("JARVIS_VOICE_PROFILE") == "streaming":
+                return RouterSpeech(), None
             return MimoTtsService(
                 MimoTtsRuntimeConfig(
                     api_key=(os.getenv("XIAOMI_API_KEY") or os.getenv("MIMO_API_KEY") or "").strip(),
@@ -265,7 +270,9 @@ class RealtimeRuntime:
                 timeout=config.llm_timeout_seconds,
             )
         )
-        if config.asr_mode == "cloud":
+        if config.asr_mode == "cloud" and os.getenv("JARVIS_VOICE_PROFILE") == "streaming":
+            self.asr = StreamingRecognizer()
+        elif config.asr_mode == "cloud":
             self.asr = MimoAsrService(
                 MimoAsrRuntimeConfig(
                     api_key=(os.getenv("XIAOMI_API_KEY") or os.getenv("MIMO_API_KEY") or "").strip(),
@@ -557,6 +564,7 @@ def create_app(config: RealtimeAppConfig | None = None):
             "asr_model_path": config.asr_model_path,
             "asr_device": config.asr_device,
             "asr_warmed": runtime.asr.is_warmed,
+            "streaming_asr": isinstance(runtime.asr, StreamingRecognizer),
             "vad_path": config.vad_path,
             "wake_word_enabled": runtime.wake_word is not None,
             "wake_word_phrase": config.wake_word_phrase if runtime.wake_word is not None else None,
@@ -696,6 +704,17 @@ def create_app(config: RealtimeAppConfig | None = None):
                 min_silence_ms=config.vad_min_silence_ms,
             ),
         )
+        warm_task = None
+
+        async def warm_session(sid):
+            try:
+                await asyncio.to_thread(runtime.llm.warm_session, sid)
+            except Exception as exc:
+                logger.warning("Session prewarm failed (%s)", type(exc).__name__)
+
+        recognition = None
+        partial = ""
+        detector = await PauseDetector.create() if _bool_flag(os.getenv("MINIMIND_SMART_TURN"), config.asr_mode == "cloud") else None
         echo_canceller, echo_cancellation_error = create_echo_canceller(
             EchoCancellationConfig(
                 enabled=config.echo_cancellation_enabled,
@@ -894,7 +913,7 @@ def create_app(config: RealtimeAppConfig | None = None):
                             done, audio = await loop.run_in_executor(
                                 runtime.tts_executor, _next_stream_item, audio_stream
                             )
-                            if done:
+                            if done or interrupt_event.is_set():
                                 break
                             encoded, num_samples = _encode_pcm_f32(audio)
                             total_samples += num_samples
@@ -1115,7 +1134,7 @@ def create_app(config: RealtimeAppConfig | None = None):
                         break
                     visual_payload = _visual_state_payload(getattr(delta, "raw_event", None))
                     if visual_payload is not None:
-                        await send_json(visual_payload)
+                        await send_json({**visual_payload, "assistant_request_id": request_id})
                         continue
                     text_delta = str(getattr(delta, "text", "") or "")
                     reasoning_delta = str(getattr(delta, "reasoning_text", "") or "")
@@ -1311,6 +1330,7 @@ def create_app(config: RealtimeAppConfig | None = None):
 
         async def run_audio_turn(
             samples: np.ndarray,
+            recognition_turn=None,
             vad_timing: VADTurnTiming | None = None,
             tts_options: TTSRequestOptions | None = None,
         ) -> None:
@@ -1360,8 +1380,13 @@ def create_app(config: RealtimeAppConfig | None = None):
                         timing.get("asr_started_at"),
                     ),
                 )
-                await send_json({"type": "asr.started", "turn_id": turn_id})
-                user_text = await asyncio.to_thread(runtime.asr.transcribe, samples)
+                await send_json({"type": "asr.started", "turn_id": turn_id,
+                                 "since_user_done_ms": _elapsed_ms(speech_finished_at, perf_counter())})
+                if recognition_turn is not None:
+                    frames = [samples[i:i + 1024] for i in range(0, samples.size, 1024)]
+                    user_text = await asyncio.to_thread(recognition_turn.finish, frames)
+                else:
+                    user_text = await asyncio.to_thread(runtime.asr.transcribe, samples)
                 timing["asr_completed_at"] = perf_counter()
                 log_timing(
                     "asr.completed",
@@ -1429,6 +1454,8 @@ def create_app(config: RealtimeAppConfig | None = None):
             {
                 "type": "server.ready",
                 "protocol_version": "0.1.0",
+                "llm_model": config.llm_model,
+                "turn_detector": "pipecat-v3.2" if detector else "silero",
                 "session_id": session_id,
                 "echo_cancellation": runtime.echo_cancellation_status,
                 "supported_client_messages": [
@@ -1436,6 +1463,7 @@ def create_app(config: RealtimeAppConfig | None = None):
                     "text.input",
                     "tts.configure",
                     "logging.configure",
+                    "playback.scheduled",
                     "audio.chunk",
                     "interrupt",
                     "context.clear",
@@ -1453,14 +1481,20 @@ def create_app(config: RealtimeAppConfig | None = None):
                 if isinstance(message, (bytes, bytearray)):
                     if active_task is not None and active_task.done():
                         active_task = None
+                    was_speaking = vad_session.speaking
                     status = push_audio(bytes(message))
+                    if status in ("sleeping", "wake_word"):
+                        recognition = None
+                    if detector:
+                        status = detector.poll(vad_session, status)
                     if status == "wake_word":
                         interrupt_event.set()
                         await send_json({"type": "assistant.awake", "session_id": session_id})
                         continue
                     if status == "sleeping":
                         continue
-                    await notify_vad()
+                    if was_speaking != vad_session.speaking:
+                        await notify_vad()
                     if status == "interrupt":
                         if not interrupt_event.is_set():
                             interrupt_detected_at = perf_counter()
@@ -1487,8 +1521,26 @@ def create_app(config: RealtimeAppConfig | None = None):
                                 }
                             )
                         continue
+                    if isinstance(runtime.asr, StreamingRecognizer) and vad_session.speaking:
+                        if recognition is None:
+                            recognition = runtime.asr.turn()
+                            partial = ""
+                        if len(vad_session.buffer) - recognition.cursor >= 2:
+                            try:
+                                result = await asyncio.to_thread(recognition.consume, vad_session.buffer)
+                            except Exception as exc:
+                                recognition = None
+                                vad_session.reset()
+                                await send_json({"type": "asr.error", **_assistant_error_payload(exc, code="asr")})
+                                continue
+                            if result and result != partial:
+                                partial = result
+                                await send_json({"type": "asr.partial", "text": partial})
                     if status != "speech_end":
                         continue
+                    completed_recognition, recognition = recognition, None
+                    if isinstance(runtime.asr, StreamingRecognizer) and completed_recognition is None:
+                        completed_recognition = runtime.asr.turn()
                     if active_task is not None and not active_task.done():
                         if interrupt_event.is_set():
                             try:
@@ -1500,6 +1552,8 @@ def create_app(config: RealtimeAppConfig | None = None):
                             finally:
                                 active_task = None
                         else:
+                            vad_session.get_audio()
+                            vad_session.consume_completed_timing()
                             await send_json({"type": "error", "message": "assistant request is still running"})
                             continue
                     samples = vad_session.get_audio()
@@ -1509,7 +1563,7 @@ def create_app(config: RealtimeAppConfig | None = None):
                     interrupt_event.clear()
                     vad_session.interrupt = False
                     active_task = asyncio.create_task(
-                        run_audio_turn(samples, vad_timing=vad_timing, tts_options=session_tts_options)
+                        run_audio_turn(samples, recognition_turn=completed_recognition, vad_timing=vad_timing, tts_options=session_tts_options)
                     )
                     active_task = track_active_task(active_task)
                     continue
@@ -1522,6 +1576,13 @@ def create_app(config: RealtimeAppConfig | None = None):
 
                 if message_type == "socket.closed":
                     break
+
+                if message_type == "playback.scheduled":
+                    delay = message.get("estimated_playback_ms")
+                    if isinstance(delay, (float, int)) and 0 <= delay < 300_000:
+                        runtime.timings.record({"stage": message_type, "session_id": session_id,
+                                                "estimated_playback_ms": round(delay, 1)})
+                    continue
 
                 if message_type == "assistant.speak":
                     speak_text = _clean_text(message.get("text"))
@@ -1572,6 +1633,8 @@ def create_app(config: RealtimeAppConfig | None = None):
                         state.session_id = requested
                         turn_capture.set_session_id(requested)
                         runtime.realtime_connections[session_id] = queue
+                    if isinstance(runtime.asr, StreamingRecognizer) and (warm_task is None or warm_task.done()):
+                        warm_task = asyncio.create_task(warm_session(session_id))
                     session_tts_options = _build_tts_options(message, session_tts_options)
                     turn_capture.set_enabled(_bool_flag(message.get("logging_enabled"), config.debug_turns))
                     await send_json({"type": "session.ready", "session_id": session_id, "state": "ready"})
@@ -1720,6 +1783,11 @@ def create_app(config: RealtimeAppConfig | None = None):
                 active_task.cancel()
                 with contextlib.suppress(asyncio.CancelledError, Exception):
                     await active_task
+            if warm_task:
+                warm_task.cancel()
+                await asyncio.gather(warm_task, return_exceptions=True)
+            if detector:
+                await detector.close()
             receiver_task.cancel()
             with contextlib.suppress(asyncio.CancelledError, Exception):
                 await receiver_task

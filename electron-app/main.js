@@ -13,7 +13,7 @@ const BACKEND_WS_URL = process.env.MINIMIND_BACKEND_WS_URL
   || `${BACKEND_HTTP_BASE.replace(/^http/, "ws").replace(/\/+$/, "")}/ws/realtime`;
 const LLAMA_HTTP_BASE = process.env.MINIMIND_LLM_BASE_URL || "http://127.0.0.1:8080";
 const JARVIS_BRIDGE_URL = process.env.MINIMIND_JARVIS_BRIDGE_URL || "";
-const JARVIS_BRIDGE_MODEL = process.env.MINIMIND_JARVIS_BRIDGE_MODEL || "mimo-v2.5";
+const JARVIS_BRIDGE_MODEL = process.env.MINIMIND_JARVIS_BRIDGE_MODEL || "mimo-v2.6-flash";
 const JARVIS_WEB_URL = process.env.JARVIS_WEB_URL || "";
 const JARVIS_RENDERER = String(process.env.JARVIS_RENDERER || "legacy").trim().toLowerCase();
 const JARVIS_REACT_DEV_URL = process.env.JARVIS_REACT_DEV_URL || "";

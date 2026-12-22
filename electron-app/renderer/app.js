@@ -1082,7 +1082,7 @@ async function loadLlmConfig() {
     state.llm.mode = bridgeManaged ? "api" : (config.mode === "api" ? "api" : "local");
     state.llm.api.baseUrl = bridgeManaged ? state.backend.bridgeUrl : (config.api?.baseUrl || "");
     state.llm.api.apiKey = bridgeManaged ? "" : (config.api?.apiKey || "");
-    state.llm.api.model = bridgeManaged ? (state.backend.llmModel || "mimo-v2.5") : (config.api?.model || "");
+    state.llm.api.model = bridgeManaged ? (state.backend.llmModel || "mimo-v2.6-flash") : (config.api?.model || "");
 
     const modelPath = config.modelPath || null;
     if (modelPath) {

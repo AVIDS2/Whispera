@@ -258,7 +258,7 @@ export function CompanionView({
                       : "随时待命"}
                   </span>
                   <span className="text-[10px] text-muted-foreground truncate">
-                    {runtime.backend.llmModel || "MiMo Realtime"}
+                    {runtime.backend.llmModel || "Jarvis"}
                   </span>
                 </div>
 

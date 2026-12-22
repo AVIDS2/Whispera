@@ -360,7 +360,7 @@ export function SystemSettingsPanel() {
             </Field>
             <Field>
               <FieldContent><FieldTitle>模型 ID</FieldTitle></FieldContent>
-              <Input value={llm.model} onChange={(e) => setLlm((prev) => ({ ...prev, model: e.target.value }))} placeholder="例如 mimo-v2.5" spellCheck={false} autoComplete="off" readOnly={llm.bridgeManaged} />
+              <Input value={llm.model} onChange={(e) => setLlm((prev) => ({ ...prev, model: e.target.value }))} placeholder="例如 mimo-v2.6-flash" spellCheck={false} autoComplete="off" readOnly={llm.bridgeManaged} />
             </Field>
           </FieldGroup>
         ) : (

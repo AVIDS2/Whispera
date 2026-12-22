@@ -64,6 +64,14 @@ class LocalLLMClient:
             system_prompt = f"{system_prompt}\n\n{context}"
         return self._client.generate_stream(messages=messages, system_prompt=system_prompt, user=session_id)
 
+    def warm_session(self, session_id: str) -> None:
+        # Only the paired local Pi bridge implements this route.
+        if not self.config.base_url.startswith(("http://127.0.0.1:", "http://localhost:")):
+            return
+        endpoint = f"{self.config.base_url.rstrip('/')}/v1/sessions/{quote(session_id, safe='')}/tools"
+        with urlopen(endpoint, timeout=10) as response:
+            response.read()
+
     def clear_session(self, session_id: str) -> None:
         if not session_id:
             return

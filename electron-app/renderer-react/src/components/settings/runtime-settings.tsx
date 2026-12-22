@@ -190,7 +190,7 @@ export function RuntimeSettingsPanel() {
           </Field>
           <Field>
             <FieldLabel>模型 ID</FieldLabel>
-            <Input value={model} onChange={(e) => setModel(e.target.value)} placeholder="例如 mimo-v2.5" spellCheck={false} disabled={saving} />
+            <Input value={model} onChange={(e) => setModel(e.target.value)} placeholder="例如 deepseek-v4-flash" spellCheck={false} disabled={saving} />
           </Field>
           <Button size="sm" className="w-full" onClick={() => void applyLlm()} disabled={saving}>
             {saving ? "保存中…" : "应用模型配置"}

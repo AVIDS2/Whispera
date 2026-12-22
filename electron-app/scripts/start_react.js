@@ -23,9 +23,17 @@ function loadEnvFile(filePath) {
 // Keep the direct renderer command equivalent to jarvis/run.ps1 for local UI
 // work. The shell launcher still owns the normal production startup path.
 loadEnvFile(path.join(jarvisRoot, ".env"));
+if (fs.existsSync(path.join(jarvisRoot, "runtime", "streaming.enabled"))) {
+  process.env.JARVIS_VOICE_PROFILE ||= "streaming";
+}
+if (process.env.JARVIS_VOICE_PROFILE === "streaming") {
+  process.env.JARVIS_MODEL = process.env.JARVIS_STREAMING_MODEL || "deepseek-v4-flash";
+}
+const voicePython = path.join(jarvisRoot, "runtime", "pipecat-env", "Scripts", "python.exe");
+if (fs.existsSync(voicePython)) process.env.PYTHON ||= voicePython;
 if (process.env.JARVIS_PORT) {
   process.env.MINIMIND_JARVIS_BRIDGE_URL ||= `http://127.0.0.1:${process.env.JARVIS_PORT}`;
-  process.env.MINIMIND_JARVIS_BRIDGE_MODEL ||= process.env.JARVIS_MODEL || "mimo-v2.5";
+  process.env.MINIMIND_JARVIS_BRIDGE_MODEL ||= process.env.JARVIS_MODEL || "mimo-v2.6-flash";
   process.env.MINIMIND_BACKEND_HTTP_BASE ||= "http://127.0.0.1:8111";
   process.env.MINIMIND_BACKEND_WS_URL ||= "ws://127.0.0.1:8111/ws/realtime";
   process.env.MINIMIND_ASR_MODE ||= "cloud";

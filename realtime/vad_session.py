@@ -89,14 +89,19 @@ class RealtimeSession:
         self.tail_silence = 0
         self._speech_started_at: float | None = None
         self._last_speech_at: float | None = None
+        self.pending = np.empty(0, dtype=np.float32)
+        self.pause_id = 0
         self._completed_turn_timing: VADTurnTiming | None = None
 
     def push_chunk(self, chunk: np.ndarray) -> str:
         window = self.config.chunk_window
-        for i in range(0, max(len(chunk), 1), window):
+        if self.pending.size:
+            chunk = np.concatenate((self.pending, chunk))
+        end = len(chunk) // window * window
+        self.pending = chunk[end:].copy()
+        status = "listening"
+        for i in range(0, end, window):
             frame = chunk[i : i + window]
-            if len(frame) < window:
-                frame = np.pad(frame, (0, window - len(frame)))
             prob = self.vad(frame, self.config.sample_rate)
             frame_processed_at = perf_counter()
             if prob > self.config.threshold:
@@ -113,35 +118,17 @@ class RealtimeSession:
                     self.ring.clear()
                 if self.generating and self.speaking:
                     self.interrupt = True
-                    return "interrupt"
+                    status = "interrupt"
             elif self.speaking:
+                if not self.silence_samples:
+                    self.pause_id += 1
                 self.silence_samples += len(frame)
                 self.tail_silence += 1
                 self.buffer.append(frame)
                 if self.silence_samples >= self.min_silence:
-                    if self.tail_silence > 1:
-                        del self.buffer[-(self.tail_silence - 1) :]
-                    buffered_samples = sum(len(item) for item in self.buffer)
-                    vad_tail_ms = (self.silence_samples / self.config.sample_rate) * 1000.0
-                    speech_duration_ms = None
-                    if self._speech_started_at is not None and self._last_speech_at is not None:
-                        speech_duration_ms = (self._last_speech_at - self._speech_started_at) * 1000.0
-                    self._completed_turn_timing = VADTurnTiming(
-                        speech_started_at=self._speech_started_at,
-                        last_speech_at=self._last_speech_at,
-                        speech_end_at=frame_processed_at,
-                        speech_finished_at_est=frame_processed_at - (vad_tail_ms / 1000.0),
-                        vad_tail_ms=vad_tail_ms,
-                        speech_duration_ms=speech_duration_ms,
-                        buffered_audio_ms=(buffered_samples / self.config.sample_rate) * 1000.0,
-                    )
-                    self.speaking = False
-                    self.speech_samples = 0
-                    self.silence_samples = 0
-                    self.tail_silence = 0
-                    self._speech_started_at = None
-                    self._last_speech_at = None
-                    return "speech_end"
+                    # Retain any samples after this boundary for the next turn.
+                    self.pending = chunk[i + window:].copy()
+                    return self.finish_pause(frame_processed_at)
             else:
                 if self.speech_samples > 0:
                     self.buffer.clear()
@@ -149,7 +136,32 @@ class RealtimeSession:
                 self._speech_started_at = None
                 self._last_speech_at = None
                 self.ring.append(frame)
-        return "listening"
+        return status
+
+    def finish_pause(self, frame_processed_at: float) -> str:
+        if self.tail_silence > 1:
+            del self.buffer[-(self.tail_silence - 1) :]
+        buffered_samples = sum(len(item) for item in self.buffer)
+        vad_tail_ms = (self.silence_samples / self.config.sample_rate) * 1000.0
+        speech_duration_ms = None
+        if self._speech_started_at is not None and self._last_speech_at is not None:
+            speech_duration_ms = (self._last_speech_at - self._speech_started_at) * 1000.0
+        self._completed_turn_timing = VADTurnTiming(
+            speech_started_at=self._speech_started_at,
+            last_speech_at=self._last_speech_at,
+            speech_end_at=frame_processed_at,
+            speech_finished_at_est=frame_processed_at - (vad_tail_ms / 1000.0),
+            vad_tail_ms=vad_tail_ms,
+            speech_duration_ms=speech_duration_ms,
+            buffered_audio_ms=(buffered_samples / self.config.sample_rate) * 1000.0,
+        )
+        self.speaking = False
+        self.speech_samples = 0
+        self.silence_samples = 0
+        self.tail_silence = 0
+        self._speech_started_at = None
+        self._last_speech_at = None
+        return "speech_end"
 
     def get_audio(self) -> np.ndarray:
         audio = np.concatenate(self.buffer) if self.buffer else np.array([], dtype=np.float32)
