@@ -1,5 +1,7 @@
 """Streaming profile: local bilingual recognition and cloud PCM synthesis."""
 from pathlib import Path
+import asyncio
+import logging
 import os
 
 import numpy as np
@@ -23,22 +25,33 @@ class StreamingRecognizer:
             tokens=str(root / "tokens.txt"), num_threads=2, sample_rate=16000, feature_dim=80,
             enable_endpoint_detection=False, **paths,
         )
+        self.final_engine = None
+        directory = Path(os.getenv("JARVIS_FINAL_ASR_DIR") or root.parent / "sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2024-07-17")
+        if os.getenv("JARVIS_ASR_REFINE", "1") != "0" and (directory / "model.int8.onnx").is_file():
+            try:
+                self.final_engine = sherpa_onnx.OfflineRecognizer.from_sense_voice(
+                    model=str(directory / "model.int8.onnx"), tokens=str(directory / "tokens.txt"),
+                    language="auto", use_itn=True, num_threads=4,
+                )
+            except Exception as exc:
+                logging.getLogger(__name__).warning("Final ASR unavailable: %s", type(exc).__name__)
         self.is_warmed = False
 
     def warmup(self, force=False):
         cached = self.is_warmed and not force
         if not cached:
-            self.turn().finish([])
+            self.turn().finish([np.zeros(8000, dtype=np.float32)])
             self.is_warmed = True
         return {"cached": cached}
 
     def turn(self):
-        return RecognitionTurn(self.engine)
+        return RecognitionTurn(self.engine, self.final_engine)
 
 
 class RecognitionTurn:
-    def __init__(self, engine):
+    def __init__(self, engine, final_engine=None):
         self.engine = engine
+        self.final_engine = final_engine
         self.stream = engine.create_stream()
         self.cursor = 0
 
@@ -51,11 +64,134 @@ class RecognitionTurn:
         return self.engine.get_result(self.stream).strip()
 
     def finish(self, frames):
+        # Partial captions use the online engine. Decode the full short utterance
+        # during VAD hangover for punctuation, numerals and Mandarin homophones.
+        if self.final_engine is not None and 0 < len(frames) <= 185:
+            try:
+                stream = self.final_engine.create_stream()
+                stream.accept_waveform(16000, np.concatenate(frames))
+                self.final_engine.decode_stream(stream)
+                result = stream.result.text.strip()
+                if result:
+                    return result
+            except Exception as exc:
+                logging.getLogger(__name__).warning("Final pass fell back to streaming ASR: %s", type(exc).__name__)
         self.consume(frames)
         # Flush the transducer lookahead with synthetic silence, without waiting in real time.
-        self.stream.accept_waveform(16000, np.zeros(24000, dtype=np.float32))
+        self.stream.accept_waveform(16000, np.zeros(20480, dtype=np.float32))
         self.stream.input_finished()
         return self.consume([])
+
+
+class PendingTranscript:
+    """Finish the current stream during a pause. Only VAD can commit it.
+
+    A finished transducer cannot accept more audio. If the speaker resumes,
+    replay the buffered turn off the socket loop. Limit speculative work on
+    long or fragmented speech and never forward tentative text to the agent.
+    """
+
+    def __init__(self, recognizer):
+        self.recognizer = recognizer
+        self.turn = recognizer.turn()
+        self.job = None
+        self.pause = None
+        self.restarts = 0
+
+    def discard(self):
+        if self.job:
+            if self.job.done() and not self.job.cancelled():
+                self.job.exception()  # Discard failures from superseded pauses.
+            self.job.cancel()
+            self.job = None
+
+    def advance(self, frames, pause):
+        if self.pause is not None and pause != self.pause:
+            self.discard()
+            self.turn = self.recognizer.turn()
+            self.pause = None
+            self.restarts += 1
+        if self.pause is not None:
+            return None
+        partial = None
+        if self.job:
+            if not self.job.done():
+                return None
+            partial = self.job.result()
+            self.job = None
+        if pause is not None and len(frames) <= 110 and self.restarts < 3:
+            self.pause = pause
+            self.job = asyncio.create_task(asyncio.to_thread(self.turn.finish, frames.copy()))
+        elif len(frames) - self.turn.cursor >= 2:
+            self.job = asyncio.create_task(asyncio.to_thread(self.turn.consume, frames.copy()))
+        return partial
+
+    async def finish(self, frames, pause):
+        if self.pause is not None and self.pause != pause:
+            self.discard()
+            self.turn = self.recognizer.turn()
+        if self.job:
+            result = await self.job
+            if self.pause is not None:
+                return result
+        return await asyncio.to_thread(self.turn.finish, frames)
+
+
+class LocalSpeech:
+    """CPU bilingual voice for low latency. Keep all engine calls serialized."""
+
+    def __init__(self):
+        import sherpa_onnx as so
+        root = Path(os.getenv("JARVIS_MELO_DIR") or Path(__file__).resolve().parents[2] / "jarvis/runtime/vits-melo-tts-zh_en")
+        config = so.OfflineTtsConfig(
+            model=so.OfflineTtsModelConfig(
+                vits=so.OfflineTtsVitsModelConfig(
+                    model=str(root / "model.onnx"), lexicon=str(root / "lexicon.txt"),
+                    tokens=str(root / "tokens.txt"),
+                ),
+                num_threads=min(8, os.cpu_count() or 2),
+            ),
+            rule_fsts=",".join(str(root / name) for name in ("phone.fst", "date.fst", "number.fst", "new_heteronym.fst")),
+        )
+        if not config.validate():
+            raise RuntimeError("Invalid MeloTTS model. Run setup-streaming.ps1.")
+        self.engine = so.OfflineTts(config)
+        self.is_warmed = False
+
+    def sample_rate(self, _options=None):
+        return self.engine.sample_rate
+
+    def list_lora_checkpoints(self):
+        return [{"path": "melo", "label": "中英双语", "base_model": "MeloTTS", "default": True}]
+
+    def warmup(self, _options=None, force=False):
+        cached = self.is_warmed and not force
+        if not cached:
+            list(self.stream_tts("你好。"))
+            self.is_warmed = True
+        return {"cached": cached}
+
+    def stream_tts(self, text, options=None):
+        content = _normalize_for_speech(text.strip())
+        if not content:
+            return
+        audio = self.engine.generate(content, sid=0, speed=1.06)
+        samples = np.asarray(audio.samples, dtype=np.float32)
+        if samples.size == 0 or not np.isfinite(samples).all():
+            raise RuntimeError("MeloTTS returned no usable audio")
+        # Very short replies have much lower energy than full sentences.
+        # Use one gain per segment to preserve the attack and avoid pumping.
+        peak = float(np.max(np.abs(samples)))
+        rms = float(np.sqrt(np.mean(samples ** 2)))
+        if peak < 1e-5:
+            raise RuntimeError("MeloTTS returned silence")
+        samples = samples * min(20.0, 0.88 / peak, 0.085 / max(rms, 1e-6))
+        voiced = np.flatnonzero(np.abs(samples) > .008)
+        if voiced.size:
+            samples = samples[max(0, voiced[0] - self.sample_rate() // 60):]
+        step = self.sample_rate() // 10
+        for i in range(0, samples.size, step):
+            yield samples[i:i + step]
 
 
 class RouterSpeech:

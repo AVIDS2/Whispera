@@ -27,6 +27,9 @@ if (fs.existsSync(path.join(jarvisRoot, "runtime", "streaming.enabled"))) {
   process.env.JARVIS_VOICE_PROFILE ||= "streaming";
 }
 if (process.env.JARVIS_VOICE_PROFILE === "streaming") {
+  if (fs.existsSync(path.join(jarvisRoot, "runtime", "melo.enabled"))) {
+    process.env.JARVIS_STREAMING_TTS ||= "melo";
+  }
   process.env.JARVIS_MODEL = process.env.JARVIS_STREAMING_MODEL || "deepseek-v4-flash";
 }
 const voicePython = path.join(jarvisRoot, "runtime", "pipecat-env", "Scripts", "python.exe");

@@ -107,8 +107,8 @@ export function RuntimeSettingsPanel() {
   const rows = [
     ["对话模型", llmModel],
     ["会话管理", bridgeManaged ? "Jarvis · Pi" : "独立运行"],
-    ["语音识别", streamingAsr ? "本地 · X-ASR" : asrMode === "cloud" ? "云端 · MiMo" : "本地 · SenseVoice"],
-    ["语音合成", streamingTts ? "云端 · Qwen Audio" : ttsMode === "cloud" ? "云端 · MiMo" : "本地 · VoxCPM"],
+    ["语音识别", streamingAsr ? (backend.finalAsr ? "X-ASR + SenseVoice" : "本地 · X-ASR") : asrMode === "cloud" ? "云端 · MiMo" : "本地 · SenseVoice"],
+    ["语音合成", streamingTts ? (backend.localSpeech ? "本地 · MeloTTS" : "云端 · Qwen Audio") : ttsMode === "cloud" ? "云端 · MiMo" : "本地 · VoxCPM"],
     ["唤醒词", String(backend.wakeWordPhrase || "未设置")],
   ]
 
@@ -125,7 +125,7 @@ export function RuntimeSettingsPanel() {
       </div>
       {streaming && <p className="pane-note">
         语音在本机转写，对话文本与上下文会发送给当前对话模型。
-        {streamingTts && "朗读文本会通过 OpenRouter 发送给 Qwen。"}
+        {streamingTts && !backend.localSpeech && "朗读文本会通过 OpenRouter 发送给 Qwen。"}
       </p>}
       <h3>更多设置</h3>
       {notice ? (

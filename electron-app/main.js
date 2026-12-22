@@ -1636,6 +1636,10 @@ app.whenReady().then(() => {
       bridgeUrl: JARVIS_BRIDGE_URL,
       bridgeManaged,
       streamingVoice: process.env.JARVIS_VOICE_PROFILE === "streaming",
+      finalAsr: process.env.JARVIS_ASR_REFINE !== "0" && fs.existsSync(path.join(
+        process.env.JARVIS_FINAL_ASR_DIR || path.resolve(REPO_ROOT, "../jarvis/runtime/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2024-07-17"),
+        "model.int8.onnx")),
+      localSpeech: process.env.JARVIS_STREAMING_TTS === "melo",
       llmMode: bridgeManaged ? "bridge" : (llmConfig?.mode || "local"),
       llmModel: bridgeManaged ? JARVIS_BRIDGE_MODEL : (llmConfig?.api?.model || ""),
       asrMode: String(process.env.MINIMIND_ASR_MODE || "local").toLowerCase(),

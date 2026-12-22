@@ -7,8 +7,8 @@ class StreamingTextSegmenter:
     Each chunk is synthesized as an independent ``stream_tts`` call, so cutting
     inside a sentence breaks the prosodic continuity of that sentence (the two
     halves are generated without shared acoustic context). To keep a sentence
-    coherent we only break on sentence-final punctuation, so a whole sentence is
-    synthesized in one pass.
+    coherent we normally wait for sentence-final punctuation. Local synthesis
+    can start on the first complete clause before a long sentence ends.
 
     A single sentence longer than ``hard_limit`` characters with no
     sentence-final punctuation is force-flushed as a safeguard against never
@@ -16,7 +16,9 @@ class StreamingTextSegmenter:
     split (see ``_flush_word_safe``).
     """
 
-    def __init__(self, hard_limit: int = 160):
+    def __init__(self, hard_limit: int = 160, *, early_clause: bool = False):
+        self.early_clause = early_clause
+        self.first = True
         self.hard_limit = hard_limit
         self.buffer = ""
         self.sentence_punct = set(".!?。！？")
@@ -27,7 +29,7 @@ class StreamingTextSegmenter:
             return chunks
         for char in text_delta:
             self.buffer += char
-            if char in self.sentence_punct:
+            if char in self.sentence_punct or (self.first and self.early_clause and char in "，；：" and len(self.buffer.strip()) >= 5):
                 chunk = self._flush()
                 if chunk:
                     chunks.append(chunk)
@@ -41,10 +43,13 @@ class StreamingTextSegmenter:
         return self._flush()
 
     def reset(self) -> None:
+        self.first = True
         self.buffer = ""
 
     def _flush(self) -> str:
         value = self.buffer.strip()
+        if value:
+            self.first = False
         self.buffer = ""
         return value
 

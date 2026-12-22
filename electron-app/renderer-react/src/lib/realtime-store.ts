@@ -717,7 +717,9 @@ class RealtimeStore {
         break
       case "vad":
         if (message.speaking) {
-          if (this.state.phase === "speaking" || this.state.phase === "thinking") this.interrupt()
+          if (this.playbackSources.size || this.state.phase === "speaking" || this.state.phase === "thinking") {
+            this.interrupt(!message.auto_interrupt)
+          }
           this.update({ phase: "listening", visualState: "listening" })
         }
         break
@@ -957,7 +959,7 @@ class RealtimeStore {
     return true
   }
 
-  interrupt() {
+  interrupt(notifyServer = true) {
     if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return false
     const requestId = this.activeAssistantRequestId
     this.stopPlayback()
@@ -971,7 +973,7 @@ class RealtimeStore {
         })
       }
     }
-    this.sendInterruptSignal(requestId)
+    if (notifyServer) this.sendInterruptSignal(requestId)
     this.update({ phase: "listening", visualState: "idle", interrupting: this.interruptPending, error: "", errorCode: null, errorRecoverable: false })
     return true
   }
@@ -1024,7 +1026,7 @@ class RealtimeStore {
       this.playbackSources.delete(source)
       if (!this.playbackSources.size && this.state.phase === "speaking") this.update({ phase: "listening", visualState: "idle" })
     }
-    const startAt = Math.max(this.playbackContext.currentTime + 0.02, this.playbackNextTime || 0)
+    const startAt = Math.max(this.playbackContext.currentTime + 0.012, this.playbackNextTime || 0)
     source.start(startAt)
     if (requestId && requestId !== this.lastTimedRequest && speechEnd !== null && this.ws?.readyState === WebSocket.OPEN) {
       this.lastTimedRequest = requestId

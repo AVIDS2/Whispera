@@ -47,3 +47,14 @@ test("an interrupted chunk cannot resume after asynchronous playback init", asyn
   store.stopPlayback()
   await playing
 })
+
+test("voice barge-in silences scheduled audio without a second server abort", () => {
+  const stopped = []
+  store.playbackSources.add({ stop: () => stopped.push(true) })
+  const before = sent.length
+  emit("vad", { speaking:true, auto_interrupt:true })
+  assert.equal(stopped.length, 1)
+  assert.equal(store.playbackSources.size, 0)
+  assert.equal(sent.length, before)
+  assert.equal(store.getSnapshot().phase, "listening")
+})

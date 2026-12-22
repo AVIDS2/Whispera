@@ -30,8 +30,10 @@ class TestSmartTurn(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(feed(), "listening")
             self.assertIsNone(detector.job)
         elif complete and not failure:
+            for _ in range(5):
+                self.assertEqual(feed(), "listening")
             self.assertEqual(feed(), "speech_end")
-            self.assertEqual(vad.consume_completed_timing().vad_tail_ms, 256)
+            self.assertEqual(vad.consume_completed_timing().vad_tail_ms, 576)
         else:
             for _ in range(9):
                 self.assertEqual(feed(), "listening")

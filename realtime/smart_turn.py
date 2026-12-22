@@ -13,6 +13,7 @@ class PauseDetector:
         self.analyzer = analyzer
         self.job = None
         self.pause_id = None
+        self.retry = False
 
     @classmethod
     async def create(cls):
@@ -47,15 +48,24 @@ class PauseDetector:
                 self.job = None
             self.pause_id = None
             return status
-        if self.pause_id != vad.pause_id and vad.silence_samples >= 3 * vad.config.chunk_window:
+        if self.pause_id != vad.pause_id and vad.silence_samples >= vad.config.chunk_window:
             if self.job:
                 self.job.cancel()
             self.pause_id = vad.pause_id
+            self.retry = False
             self.job = asyncio.create_task(self.predict(vad.buffer[-125:]))
-        if self.job and self.job.done() and self.pause_id == vad.pause_id:
+        # A short greeting is often followed by a breath and the actual request.
+        seconds = vad.speech_samples / vad.config.sample_rate
+        minimum = 9 if seconds < 0.55 else (4 if seconds < 1.2 else 3)
+        if (self.job and self.job.done() and self.pause_id == vad.pause_id
+                and vad.silence_samples >= minimum * vad.config.chunk_window):
             job, self.job = self.job, None
             if job.result():
                 return vad.finish_pause(perf_counter())
+            if not self.retry and seconds >= 1.2:
+                # A first score at 64 ms may have seen too little silence.
+                self.retry = True
+                self.job = asyncio.create_task(self.predict(vad.buffer[-125:]))
         return status
 
     async def close(self):
