@@ -1,3 +1,4 @@
+import "./companion-panels.css"
 import { useState, useRef, useEffect } from "react"
 import {
   Mic,
@@ -5,7 +6,9 @@ import {
   Send,
   Settings2,
   MessageSquare,
-  Sliders,
+  Sparkles,
+  AudioLines,
+  MessagesSquare,
   Moon,
   Sun,
   X,
@@ -45,6 +48,8 @@ export function CompanionView({
 }: CompanionViewProps) {
   const [chatOpen, setChatOpen] = useState(false)
   const [inputText, setInputText] = useState("")
+  const [creating, setCreating] = useState(false)
+  const [sessionIssue, setSessionIssue] = useState("")
   const [starting, setStarting] = useState(false)
   const scrollRef = useRef<HTMLDivElement>(null)
 
@@ -66,22 +71,22 @@ export function CompanionView({
       .finally(() => setStarting(false))
   }
 
+  const lastMessageText = runtime.messages[runtime.messages.length - 1]?.text
   // 自动滚动聊天到底部
   useEffect(() => {
     if (chatOpen && scrollRef.current) {
       scrollRef.current.scrollTop = scrollRef.current.scrollHeight
     }
-  }, [chatOpen, runtime.messages.length, runtime.messages[runtime.messages.length - 1]?.text])
+  }, [chatOpen, runtime.messages.length, lastMessageText])
 
   const handleSend = () => {
     const text = inputText.trim()
     if (!text || isBusy) return
-    realtimeStore.sendText(text)
-    setInputText("")
+    if (realtimeStore.sendText(text)) setInputText("")
   }
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
-    if (e.key === "Enter" && !e.shiftKey) {
+    if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
       e.preventDefault()
       handleSend()
     }
@@ -131,14 +136,26 @@ export function CompanionView({
             variant="ghost"
             size="icon-xs"
             className="rounded-full text-muted-foreground hover:text-foreground"
-            onClick={() => void realtimeStore.createSession()}
+            disabled={creating || isBusy || starting}
+            onClick={async () => {
+              setCreating(true)
+              setSessionIssue("")
+              try {
+                await realtimeStore.bootstrap()
+                await realtimeStore.createSession()
+              } catch {
+                setSessionIssue("新建会话失败，请检查服务连接。")
+              } finally {
+                setCreating(false)
+              }
+            }}
             title="开启新对话上下文"
           >
             <Plus className="size-3.5" />
           </Button>
 
           {/* 角色 / 运行环境 / 会话 设置抽屉 */}
-          <Sheet>
+          <Sheet onOpenChange={(open) => { if (open) void realtimeStore.bootstrap() }}>
             <SheetTrigger render={
               <Button
                 variant="ghost"
@@ -149,30 +166,30 @@ export function CompanionView({
                 <Settings2 className="size-3.5" />
               </Button>
             } />
-            <SheetContent side="right" className="flex w-[400px] flex-col p-0 sm:w-[440px]">
-              <SheetHeader className="border-b border-border/40 p-4 pb-3">
+            <SheetContent side="right" className="companion-pane app-no-drag">
+              <SheetHeader className="pane-header">
                 <SheetTitle className="flex items-center gap-2 text-sm font-semibold">
-                  <Sliders className="size-4 text-primary" />
+                  <Settings2 className="size-4" />
                   设置
                 </SheetTitle>
               </SheetHeader>
-              <Tabs defaultValue="character" className="min-h-0 flex-1 gap-0">
-                <TabsList className="mx-4 mt-3 grid w-auto grid-cols-3">
-                  <TabsTrigger value="character">角色</TabsTrigger>
-                  <TabsTrigger value="runtime">模型与语音</TabsTrigger>
-                  <TabsTrigger value="sessions">会话</TabsTrigger>
+              <Tabs defaultValue="character" className="pane-tabs min-h-0 flex-1 gap-0">
+                <TabsList className="pane-nav">
+                  <TabsTrigger value="character"><Sparkles />角色</TabsTrigger>
+                  <TabsTrigger value="runtime"><AudioLines />模型与语音</TabsTrigger>
+                  <TabsTrigger value="sessions"><MessagesSquare />会话</TabsTrigger>
                 </TabsList>
-                <TabsContent value="character" className="min-h-0 overflow-y-auto p-4">
+                <TabsContent value="character" className="pane-page">
                   <CharacterSettingsPanel
                     settings={characterSettings}
                     onSettingsChange={onUpdateCharacterSettings}
                     onAction={onTriggerCharacterAction}
                   />
                 </TabsContent>
-                <TabsContent value="runtime" className="min-h-0 overflow-y-auto p-4">
+                <TabsContent value="runtime" className="pane-page">
                   <RuntimeSettingsPanel />
                 </TabsContent>
-                <TabsContent value="sessions" className="min-h-0 overflow-y-auto p-4">
+                <TabsContent value="sessions" className="pane-page">
                   <SessionPanel />
                 </TabsContent>
               </Tabs>
@@ -180,6 +197,11 @@ export function CompanionView({
           </Sheet>
         </div>
       </header>
+
+      {sessionIssue && (
+        <button className="absolute top-14 right-4 z-30 flex items-center gap-2 rounded-full bg-muted px-4 py-2 text-xs"
+          onClick={() => setSessionIssue("")}>{sessionIssue}<X className="size-3" /></button>
+      )}
 
       {/* 核心舞台：Grok-Bot 39态数字生命主体 */}
       <main className="relative flex-1 flex flex-col items-center justify-center p-0">
@@ -286,7 +308,7 @@ export function CompanionView({
 
       {/* 悬浮沉浸式对话流抽屉 / 弹层 */}
       {chatOpen && (
-        <div className="absolute inset-x-4 top-14 bottom-24 z-20 mx-auto flex max-w-2xl flex-col overflow-hidden rounded-3xl border border-border/50 bg-background/85 shadow-2xl backdrop-blur-2xl animate-in fade-in zoom-in-95 duration-200">
+        <div className="chat-pane absolute inset-x-4 top-14 bottom-24 z-20 mx-auto flex max-w-2xl flex-col overflow-hidden rounded-3xl border border-border/50 bg-background/85 shadow-2xl backdrop-blur-2xl animate-in fade-in zoom-in-95 duration-200">
           {/* 对话弹层顶栏 */}
           <div className="flex h-11 items-center justify-between border-b border-border/40 px-4">
             <div className="flex items-center gap-2">
@@ -300,6 +322,7 @@ export function CompanionView({
               variant="ghost"
               size="icon-xs"
               className="rounded-full text-muted-foreground hover:text-foreground"
+              aria-label="关闭对话记录"
               onClick={() => setChatOpen(false)}
             >
               <X className="size-3.5" />
@@ -311,8 +334,8 @@ export function CompanionView({
             {runtime.messages.length === 0 ? (
               <div className="flex h-full flex-col items-center justify-center text-center text-muted-foreground/60">
                 <JarvisLogo className="mb-2 size-8 stroke-[1.5] text-primary/40" />
-                <p className="text-xs">还没有产生对话消息</p>
-                <p className="text-[11px] mt-0.5">直接开口说话，或者在下方输入框发送指令</p>
+                <p className="text-xs">开始一段对话</p>
+                <p className="text-[11px] mt-0.5">直接说话，或在下方输入消息</p>
               </div>
             ) : (
               runtime.messages.map((message) => (
@@ -331,12 +354,13 @@ export function CompanionView({
                 onKeyDown={handleKeyDown}
                 placeholder={isBusy ? "Jarvis 正在生成回应..." : "输入消息并回车..."}
                 disabled={isBusy}
-                className="flex-1 bg-transparent text-xs outline-hidden placeholder:text-muted-foreground/60"
+                className="min-w-0 flex-1 bg-transparent text-sm outline-hidden placeholder:text-muted-foreground/60"
               />
               <Button
                 variant="ghost"
                 size="icon-xs"
                 className="size-6 rounded-full text-primary disabled:opacity-40"
+                aria-label="发送消息"
                 onClick={handleSend}
                 disabled={!inputText.trim() || isBusy}
               >

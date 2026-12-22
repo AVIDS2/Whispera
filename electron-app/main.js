@@ -1635,6 +1635,7 @@ app.whenReady().then(() => {
       wsUrl: BACKEND_WS_URL,
       bridgeUrl: JARVIS_BRIDGE_URL,
       bridgeManaged,
+      streamingVoice: process.env.JARVIS_VOICE_PROFILE === "streaming",
       llmMode: bridgeManaged ? "bridge" : (llmConfig?.mode || "local"),
       llmModel: bridgeManaged ? JARVIS_BRIDGE_MODEL : (llmConfig?.api?.model || ""),
       asrMode: String(process.env.MINIMIND_ASR_MODE || "local").toLowerCase(),

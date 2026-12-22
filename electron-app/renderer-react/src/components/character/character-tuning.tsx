@@ -100,13 +100,13 @@ export function CharacterTuningPanel({
         <Switch checked={settings.manualHold} onCheckedChange={(checked) => update("manualHold", checked)} aria-label="手动姿态" />
       </Field>
 
-      <FieldGroup className="gap-4 sm:grid sm:grid-cols-3">
+      <FieldGroup className="gap-4">
         <TuneSlider label="左右转向" value={settings.pose.turn} min={-90} max={90} step={1} disabled={manualDisabled} onChange={(value) => updatePose("turn", value)} />
         <TuneSlider label="上下俯仰" value={settings.pose.tilt} min={-90} max={90} step={1} disabled={manualDisabled} onChange={(value) => updatePose("tilt", value)} />
         <TuneSlider label="头部滚转" value={settings.pose.roll} min={-90} max={90} step={1} disabled={manualDisabled} onChange={(value) => updatePose("roll", value)} />
       </FieldGroup>
 
-      <FieldGroup className="gap-4 sm:grid sm:grid-cols-3">
+      <FieldGroup className="gap-4">
         <TuneSlider label="水平位移" value={settings.offset.tx} min={-90} max={90} step={1} suffix="" disabled={manualDisabled} onChange={(value) => updateOffset("tx", value)} />
         <TuneSlider label="垂直位移" value={settings.offset.ty} min={-90} max={90} step={1} suffix="" disabled={manualDisabled} onChange={(value) => updateOffset("ty", value)} />
         <TuneSlider label="身体旋转" value={settings.offset.spin} min={-180} max={180} step={1} disabled={manualDisabled} onChange={(value) => updateOffset("spin", value)} />
@@ -114,15 +114,16 @@ export function CharacterTuningPanel({
 
       <Field orientation="responsive">
         <FieldContent>
-          <FieldTitle>墨水模式</FieldTitle>
+          <FieldTitle>配色模式</FieldTitle>
         </FieldContent>
-        <ToggleGroup value={[settings.inkMode]} onValueChange={setInkMode} disabled={settings.color === "cosmic"} variant="outline" size="sm" aria-label="墨水模式">
-          <ToggleGroupItem value="preset" aria-label="上游预设墨色">预设</ToggleGroupItem>
+        <ToggleGroup value={[settings.inkMode]} onValueChange={setInkMode} disabled={settings.color === "cosmic"} variant="outline" size="sm" aria-label="配色模式">
+          <ToggleGroupItem value="preset" aria-label="预设配色">预设</ToggleGroupItem>
           <ToggleGroupItem value="linear" aria-label="线性渐变墨色">线性</ToggleGroupItem>
           <ToggleGroupItem value="radial" aria-label="径向渐变墨色">径向</ToggleGroupItem>
         </ToggleGroup>
       </Field>
 
+      {settings.color === "cosmic" && <p className="pane-note">选择星云以外的配色，即可自定义渐变。</p>}
       {settings.inkMode !== "preset" && (
         <FieldGroup className="gap-4 rounded-lg border border-dashed p-3">
           <Field orientation="responsive">
@@ -145,7 +146,7 @@ export function CharacterTuningPanel({
 
       <div className="flex flex-wrap items-center justify-between gap-2">
         <Button variant="outline" size="sm" onClick={resetTuning}>
-          <RotateCcw data-icon="inline-start" />恢复机芯默认
+          <RotateCcw data-icon="inline-start" />恢复默认姿态与配色模式
         </Button>
       </div>
 

@@ -1,14 +1,7 @@
-import { Palette, SlidersHorizontal, Cpu, WandSparkles, RotateCw, Zap } from "lucide-react"
-
-import { Badge } from "@/components/ui/badge"
+import { ChevronDown, SlidersHorizontal, WandSparkles, RotateCw, Zap } from "lucide-react"
 import { Button } from "@/components/ui/button"
-import { ButtonGroup } from "@/components/ui/button-group"
-import { Card, CardContent, CardFooter, CardHeader, CardTitle } from "@/components/ui/card"
-import { Field, FieldContent, FieldGroup, FieldTitle } from "@/components/ui/field"
-import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from "@/components/ui/select"
+import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Switch } from "@/components/ui/switch"
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
-
 import { CharacterTuningPanel } from "@/components/character/character-tuning"
 
 export type CharacterShape = "blob" | "pebble" | "bean" | "egg" | "squircle" | "tablet" | "capsule" | "cylinder" | "hex" | "gem" | "crystal" | "wedge" | "shield" | "dome" | "arch" | "cloud" | "teardrop" | "leaf"
@@ -82,7 +75,7 @@ function createDefaultCharacterSettings(): CharacterSettings {
 
 export function readInitialCharacterSettings(): CharacterSettings {
   try {
-    const parsed = JSON.parse(globalThis.localStorage?.getItem("jarvis.react.character") || "null") as Partial<CharacterSettings> | null
+    const parsed = JSON.parse(globalThis.localStorage?.getItem("jarvis.character.settings") ?? globalThis.localStorage?.getItem("jarvis.react.character") ?? "null") as Partial<CharacterSettings> | null
     if (!parsed) return createDefaultCharacterSettings()
     const pose = objectValue(parsed.pose)
     const offset = objectValue(parsed.offset)
@@ -142,8 +135,14 @@ const shapeItems = [
   { label: "叶片", value: "leaf" },
 ]
 
-const colorItems = [
-  { label: "星云（当前皮肤）", value: "cosmic" },
+const swatches: Record<CharacterColor, string> = {
+  cosmic: "linear-gradient(135deg,#5bdeff,#5f6cf8 47%,#eb8acc)", black: "#141417", brown: "#986443",
+  red: "#fc565d", orange: "#ff9447", yellow: "#f7ca43", green: "#45cc84", cyan: "#33c9ca",
+  blue: "#438dff", violet: "#9472ff", magenta: "#ec66ba", gray: "#969da9",
+}
+
+const colorItems: { label: string; value: CharacterColor }[] = [
+  { label: "星云", value: "cosmic" },
   { label: "墨黑", value: "black" },
   { label: "棕褐", value: "brown" },
   { label: "绯红", value: "red" },
@@ -191,93 +190,63 @@ export function CharacterSettingsPanel({
     onSettingsChange({ ...settings, [key]: value })
   }
 
+  const locked = settings.paused || settings.manualHold
   return (
-    <Card className="h-auto w-full">
-      <CardHeader className="py-3">
-        <CardTitle className="flex items-center gap-2 text-sm"><Cpu data-icon="inline-start" />角色机芯</CardTitle>
-      </CardHeader>
-      <CardContent className="pt-6">
-        <Tabs defaultValue="appearance" className="gap-5">
-          <TabsList className="w-fit justify-start">
-            <TabsTrigger value="appearance"><Palette data-icon="inline-start" />外观</TabsTrigger>
-            <TabsTrigger value="tuning"><SlidersHorizontal data-icon="inline-start" />机芯调校</TabsTrigger>
-          </TabsList>
-
-          <TabsContent value="appearance">
-            <FieldGroup>
-          <Field orientation="responsive">
-            <FieldContent>
-              <FieldTitle>身形</FieldTitle>
-            </FieldContent>
-            <Select items={shapeItems} value={settings.shape} onValueChange={(value) => { if (typeof value === "string") update("shape", value as CharacterShape) }}>
-              <SelectTrigger size="sm" className="w-full sm:w-52" aria-label="选择角色身形"><SelectValue /></SelectTrigger>
-              <SelectContent align="end"><SelectGroup><SelectLabel>上游身形</SelectLabel>{shapeItems.map((item) => <SelectItem key={item.value} value={item.value}>{item.label}</SelectItem>)}</SelectGroup></SelectContent>
-            </Select>
-          </Field>
-
-          <Field orientation="responsive">
-            <FieldContent>
-              <FieldTitle>墨色</FieldTitle>
-            </FieldContent>
-            <Select items={colorItems} value={settings.color} onValueChange={(value) => { if (typeof value === "string") onSettingsChange({ ...settings, color: value as CharacterColor, inkMode: "preset" }) }}>
-              <SelectTrigger size="sm" className="w-full sm:w-52" aria-label="选择角色墨色"><SelectValue /></SelectTrigger>
-              <SelectContent align="end"><SelectGroup><SelectLabel>上游墨色</SelectLabel>{colorItems.map((item) => <SelectItem key={item.value} value={item.value}>{item.label}</SelectItem>)}</SelectGroup></SelectContent>
-            </Select>
-          </Field>
-
-          <Field orientation="responsive">
-            <FieldContent>
-              <FieldTitle>表情预览</FieldTitle>
-            </FieldContent>
-            <Select items={expressionItems} value={settings.expression} onValueChange={(value) => { if (typeof value === "string") update("expression", value as CharacterExpression) }}>
-              <SelectTrigger size="sm" className="w-full sm:w-52" aria-label="选择角色表情"><SelectValue /></SelectTrigger>
-              <SelectContent align="end"><SelectGroup><SelectLabel>上游表情</SelectLabel>{expressionItems.map((item) => <SelectItem key={item.value} value={item.value}>{item.label}</SelectItem>)}</SelectGroup></SelectContent>
-            </Select>
-          </Field>
-
-          <Field orientation="horizontal">
-            <FieldContent>
-              <FieldTitle>指针跟随</FieldTitle>
-            </FieldContent>
-            <Switch checked={settings.followPointer} onCheckedChange={(checked) => update("followPointer", checked)} aria-label="指针跟随" />
-          </Field>
-
-          <Field orientation="horizontal">
-            <FieldContent>
-              <FieldTitle>自动小动作</FieldTitle>
-            </FieldContent>
-            <Switch checked={settings.autoTricks} onCheckedChange={(checked) => update("autoTricks", checked)} aria-label="自动小动作" />
-          </Field>
-
-          <Field orientation="horizontal">
-            <FieldContent>
-              <FieldTitle>暂停机芯</FieldTitle>
-            </FieldContent>
-            <Switch checked={settings.paused} onCheckedChange={(checked) => update("paused", checked)} aria-label="暂停机芯" />
-          </Field>
-
-          <Field orientation="responsive">
-            <FieldContent>
-              <FieldTitle>即时动作</FieldTitle>
-            </FieldContent>
-            <ButtonGroup>
-              <Button variant="outline" size="sm" onClick={() => onAction("spin")} disabled={settings.paused || settings.manualHold}><RotateCw data-icon="inline-start" />旋转</Button>
-              <Button variant="outline" size="sm" onClick={() => onAction("bounce")} disabled={settings.paused || settings.manualHold}><WandSparkles data-icon="inline-start" />弹跳</Button>
-              <Button variant="outline" size="sm" onClick={() => onAction("burst")} disabled={settings.paused || settings.manualHold}><Zap data-icon="inline-start" />粒子</Button>
-            </ButtonGroup>
-          </Field>
-            </FieldGroup>
-          </TabsContent>
-
-          <TabsContent value="tuning">
-            <CharacterTuningPanel settings={settings} onSettingsChange={onSettingsChange} />
-          </TabsContent>
-        </Tabs>
-      </CardContent>
-      <CardFooter className="justify-between gap-3 text-xs text-muted-foreground">
-        <span>39 状态 · 25 眼形 · 18 身形</span>
-        <Badge variant="outline">web@963b48b</Badge>
-      </CardFooter>
-    </Card>
+    <div className="character-options">
+      <div className="mini-stage" aria-hidden="true">
+        <svg width="120" height="120"><use href="#companion-figure" width="100%" height="100%" /></svg>
+      </div>
+      <div className="quick-actions">
+        <Button variant="ghost" disabled={locked} onClick={() => onAction("spin")}><RotateCw />旋转</Button>
+        <Button variant="ghost" disabled={locked} onClick={() => onAction("bounce")}><WandSparkles />弹跳</Button>
+        <Button variant="ghost" disabled={locked} onClick={() => onAction("burst")}><Zap />粒子</Button>
+      </div>
+      {locked && <p className="pane-note">{settings.paused ? "恢复动画后可预览动作" : "关闭手动姿态后可预览动作"}</p>}
+      <h3>外观</h3>
+      <div className="option-group">
+        <div className="option-row">
+          <span>身形</span>
+          <Select items={shapeItems} value={settings.shape} onValueChange={(value) => { if (value) update("shape", value as CharacterShape) }}>
+            <SelectTrigger aria-label="选择角色身形"><SelectValue /></SelectTrigger>
+            <SelectContent align="end"><SelectGroup>{shapeItems.map((item) => <SelectItem key={item.value} value={item.value}>{item.label}</SelectItem>)}</SelectGroup></SelectContent>
+          </Select>
+        </div>
+        <div className="option-row">
+          <span>表情</span>
+          <Select items={expressionItems} value={settings.expression} onValueChange={(value) => { if (value) update("expression", value as CharacterExpression) }}>
+            <SelectTrigger aria-label="选择角色表情"><SelectValue /></SelectTrigger>
+            <SelectContent align="end"><SelectGroup>{expressionItems.map((item) => <SelectItem key={item.value} value={item.value}>{item.label}</SelectItem>)}</SelectGroup></SelectContent>
+          </Select>
+        </div>
+        <div className="ink-options">
+          <div className="flex justify-between">配色<span className="pane-value">{settings.inkMode === "preset" ? colorItems.find(item => item.value === settings.color)?.label : "自定义渐变"}</span></div>
+          <div className="swatches" role="group" aria-label="角色配色">
+            {colorItems.map(({ label, value }) => (
+              <button key={value} type="button" title={label} aria-label={label}
+                aria-pressed={settings.inkMode === "preset" && value === settings.color}
+                onClick={() => onSettingsChange({ ...settings, color: value, inkMode: "preset" })}>
+                <span style={{ background: swatches[value] }} />
+              </button>
+            ))}
+          </div>
+        </div>
+      </div>
+      <h3>互动</h3>
+      <div className="option-group">
+        {([["followPointer", "跟随指针"], ["autoTricks", "自动小动作"], ["paused", "暂停动画"]] as const).map(([key, label]) => (
+          <label key={key} className="option-row">
+            {label}<Switch checked={settings[key]} onCheckedChange={(value) => update(key, value)} aria-label={label} />
+          </label>
+        ))}
+      </div>
+      <details className="pane-details" onToggle={(event) => {
+        if (event.currentTarget.open) event.currentTarget.scrollIntoView({
+          block: "start", behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth",
+        })
+      }}>
+        <summary><SlidersHorizontal />姿态与渐变<ChevronDown /></summary>
+        <CharacterTuningPanel settings={settings} onSettingsChange={onSettingsChange} />
+      </details>
+    </div>
   )
 }

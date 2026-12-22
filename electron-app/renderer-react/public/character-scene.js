@@ -110,6 +110,7 @@
   stage.dataset.state = "spawning";
 
   const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.id = "companion-figure";
   svg.classList.add("character-stage__figure");
   svg.setAttribute("aria-hidden", "true");
   svg.setAttribute("focusable", "false");

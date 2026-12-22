@@ -1,5 +1,5 @@
-import { useState } from "react"
-import { Check, CircleAlert, Plus, RotateCcw } from "lucide-react"
+import { useEffect, useState } from "react"
+import { Check, CircleAlert, Plus, RotateCcw, X } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Item, ItemActions, ItemContent, ItemGroup, ItemMedia, ItemTitle } from "@/components/ui/item"
@@ -11,18 +11,31 @@ export function SessionPanel() {
   const store = realtimeStore
   const [renamingId, setRenamingId] = useState<string | null>(null)
   const [renameText, setRenameText] = useState("")
-  const [busy, setBusy] = useState(false)
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState("")
+  const busy = saving || runtime.sessionsLoading || runtime.interrupting ||
+    ["asr", "speaking", "thinking"].includes(runtime.phase)
 
-  const commitRename = async () => {
-    const id = renamingId
-    setRenamingId(null)
-    if (!id || !renameText.trim()) return
-    setBusy(true)
+  useEffect(() => {
+    void store.loadSessions()
+  }, [store])
+
+  const run = async (action: () => Promise<unknown>) => {
+    if (busy) return
+    setSaving(true)
+    setError("")
     try {
-      await store.renameSession(id, renameText.trim())
+      if (await action() === false) throw new Error("无法切换会话，请稍后再试。")
+      setRenamingId(null)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "会话操作失败，请重试。")
     } finally {
-      setBusy(false)
+      setSaving(false)
     }
+  }
+
+  const commitRename = () => {
+    if (renamingId && renameText.trim()) void run(() => store.renameSession(renamingId, renameText.trim()))
   }
 
   const onRename = (id: string, current: string) => {
@@ -31,14 +44,15 @@ export function SessionPanel() {
   }
 
   return (
-    <div className="flex flex-col gap-4">
+    <div className="session-options">
+      <h3>管理会话</h3>
       <div className="flex items-center gap-2">
         <Button
           size="sm"
           variant="outline"
           className="flex-1"
-          disabled={busy || runtime.sessionsLoading}
-          onClick={() => void store.createSession()}
+          disabled={busy}
+          onClick={() => void run(() => store.createSession())}
         >
           <Plus data-icon="inline-start" />新建会话
         </Button>
@@ -46,45 +60,64 @@ export function SessionPanel() {
           size="sm"
           variant="outline"
           className="flex-1"
-          disabled={busy || runtime.sessionsLoading || runtime.sessionId === "jarvis-default"}
+          disabled={busy || !runtime.sessionId || runtime.sessionId === "jarvis-default"}
           title="以交接摘要重建当前上下文，旧分支保留可恢复"
-          onClick={() => void store.rebaseSession()}
+          onClick={() => void run(() => store.rebaseSession())}
         >
           <RotateCcw data-icon="inline-start" />重建上下文
         </Button>
       </div>
 
-      {runtime.sessionError ? (
+      {error || runtime.sessionError ? (
         <p className="flex items-center gap-1.5 text-[11px] text-amber-600 dark:text-amber-400">
-          <CircleAlert className="size-3.5" /> {runtime.sessionError}
+          <CircleAlert className="size-3.5" /> {error || runtime.sessionError}
         </p>
       ) : null}
 
+      <h3>会话列表</h3>
       <ItemGroup className="gap-1.5">
         {runtime.sessions.length === 0 ? (
-          <p className="py-6 text-center text-[11px] text-muted-foreground/60">
+          <p className="pane-note py-6 text-center">
             {runtime.sessionsLoading ? "正在读取会话…" : "暂无会话，新建一个开始。"}
           </p>
         ) : (
           runtime.sessions.map((session) => {
             const active = session.sessionId === runtime.sessionId
             const isDefault = session.sessionId === "jarvis-default"
+            if (renamingId === session.sessionId) return (
+              <div key={session.sessionId} className="flex items-center gap-2 py-2">
+                <Input autoFocus aria-label="会话名称" value={renameText} maxLength={80} placeholder="会话名称"
+                  onChange={(e) => setRenameText(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.nativeEvent.isComposing) return
+                    if (e.key === "Enter") commitRename()
+                    if (e.key === "Escape") {
+                      e.stopPropagation()
+                      setRenamingId(null)
+                    }
+                  }}
+                />
+                <Button size="icon-sm" aria-label="保存名称" onClick={commitRename} disabled={busy || !renameText.trim()}><Check /></Button>
+                <Button size="icon-sm" variant="ghost" aria-label="取消重命名" onClick={() => setRenamingId(null)}><X /></Button>
+              </div>
+            )
             return (
               <Item key={session.sessionId} size="sm" variant={active ? "outline" : "default"} className={cn(active && "border-primary/50")}>
                 <button
                   type="button"
+                  aria-current={active ? "true" : undefined}
                   className="flex min-w-0 flex-1 items-center gap-2 text-start"
                   disabled={busy}
                   onClick={() => {
-                    if (!active) void store.selectSession(session.sessionId)
+                    if (!active) void run(() => store.selectSession(session.sessionId))
                   }}
                 >
-                  <ItemContent className="min-w-0">
-                    <ItemTitle className="truncate font-medium">
+                  <ItemContent className="min-w-0 overflow-hidden">
+                    <ItemTitle className="block max-w-full truncate font-medium">
                       {session.sessionName || (isDefault ? "主会话" : "新会话")}
                     </ItemTitle>
                     <span className="text-[10px] text-muted-foreground">
-                      {isDefault ? "持久默认上下文" : `${session.messageCount ?? 0} 条消息`}
+                      {isDefault ? "默认会话" : `${session.messageCount ?? 0} 条消息`}
                     </span>
                   </ItemContent>
                   <ItemMedia>
@@ -95,7 +128,7 @@ export function SessionPanel() {
                   <Button
                     variant="ghost"
                     size="sm"
-                    className="h-7 rounded-full px-2.5 text-[10px] text-muted-foreground hover:text-foreground"
+                    className="h-8 rounded-full px-2.5 text-xs text-muted-foreground hover:text-foreground"
                     disabled={busy}
                     onClick={() => onRename(session.sessionId, session.sessionName || (isDefault ? "主会话" : "新会话"))}
                   >
@@ -108,27 +141,8 @@ export function SessionPanel() {
         )}
       </ItemGroup>
 
-      {renamingId ? (
-        <div className="flex items-center gap-2">
-          <Input
-            autoFocus
-            value={renameText}
-            maxLength={80}
-            placeholder="新名称"
-            onChange={(e) => setRenameText(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") void commitRename()
-              if (e.key === "Escape") setRenamingId(null)
-            }}
-          />
-          <Button size="icon-sm" onClick={() => void commitRename()} disabled={busy || !renameText.trim()}>
-            <Check className="size-4" />
-          </Button>
-        </div>
-      ) : null}
-
-      <p className="text-[10px] leading-relaxed text-muted-foreground/60">
-        默认会话持续保留上下文且不可删除；新建会话是独立上下文。重建上下文会以一条交接摘要从根部分支，旧的会话文件保留在磁盘上可恢复。
+      <p className="pane-note">
+        新会话独立保存。重建上下文会从摘要继续，原记录仍保留在本机。
       </p>
     </div>
   )

@@ -1,7 +1,6 @@
 import { useEffect, useState } from "react"
-import { LoaderCircle } from "lucide-react"
+import { ChevronDown, Cable, AudioLines } from "lucide-react"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
-import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
   Field,
@@ -10,17 +9,6 @@ import {
   FieldLabel,
 } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
-import { JarvisLogo } from "@/components/ui/jarvis-logo"
-import {
-  Item,
-  ItemContent,
-  ItemGroup,
-  ItemMedia,
-  ItemTitle,
-} from "@/components/ui/item"
-import { Separator } from "@/components/ui/separator"
-import { cn } from "@/lib/utils"
-
 type DesktopBridge = {
   getBackendConfig?: () => Promise<Record<string, unknown>>
   getLlmConfig?: () => Promise<{ mode?: string; api?: { baseUrl?: string; apiKey?: string; model?: string } } | null>
@@ -34,41 +22,18 @@ function desktop(): DesktopBridge {
   return (globalThis as { desktopApp?: DesktopBridge }).desktopApp ?? {}
 }
 
-type LinkRow = { label: string; value: string; tone: "ok" | "muted" | "warn" }
-
-function LinkStatus({ rows }: { rows: LinkRow[] }) {
-  return (
-    <ItemGroup className="gap-1.5">
-      {rows.map((row) => (
-        <Item key={row.label} size="sm" variant="outline" className="py-1.5">
-          <ItemContent>
-            <ItemTitle className="font-medium">{row.label}</ItemTitle>
-          </ItemContent>
-          <ItemMedia>
-            <span
-              className={cn(
-                "text-xs tabular-nums",
-                row.tone === "ok" && "text-foreground",
-                row.tone === "muted" && "text-muted-foreground",
-                row.tone === "warn" && "text-amber-600 dark:text-amber-400",
-              )}
-            >
-              {row.value}
-            </span>
-          </ItemMedia>
-        </Item>
-      ))}
-    </ItemGroup>
-  )
-}
-
 export function RuntimeSettingsPanel() {
   const [backend, setBackend] = useState<Record<string, unknown> | null>(null)
-  const [llm, setLlm] = useState<{ mode?: string; api?: { baseUrl?: string; apiKey?: string; model?: string } } | null>(null)
+  const [loading, setLoading] = useState(true)
   const [tts, setTts] = useState<Record<string, unknown> | null>(null)
   const [voiceStatus, setVoiceStatus] = useState<Record<string, unknown> | null>(null)
   const [saving, setSaving] = useState(false)
   const [notice, setNotice] = useState<{ tone: "ok" | "error"; text: string } | null>(null)
+
+  const [baseUrl, setBaseUrl] = useState("")
+  const [apiKey, setApiKey] = useState("")
+  const [model, setModel] = useState("")
+  const [cfgValue, setCfgValue] = useState("")
 
   useEffect(() => {
     let cancelled = false
@@ -81,7 +46,11 @@ export function RuntimeSettingsPanel() {
     ]).then(([backendConfig, llmConfig, ttsConfig, services]) => {
       if (cancelled) return
       setBackend(backendConfig ?? null)
-      setLlm(llmConfig ?? null)
+      setBaseUrl(llmConfig?.api?.baseUrl ?? "")
+      setModel(llmConfig?.api?.model ?? "")
+      setApiKey(llmConfig?.api?.apiKey ? "••••••••" : "")
+      if (typeof ttsConfig?.cfg_value === "number") setCfgValue(String(ttsConfig.cfg_value))
+      setLoading(false)
       setTts(ttsConfig ?? null)
       setVoiceStatus(services ?? null)
     })
@@ -94,22 +63,6 @@ export function RuntimeSettingsPanel() {
   const asrMode = String(backend?.asrMode || "—")
   const ttsMode = String(backend?.ttsMode || "—")
   const llmModel = String(backend?.llmModel || "未配置")
-
-  const [baseUrl, setBaseUrl] = useState("")
-  const [apiKey, setApiKey] = useState("")
-  const [model, setModel] = useState("")
-  const [cfgValue, setCfgValue] = useState("")
-
-  useEffect(() => {
-    if (llm) {
-      setBaseUrl(llm.api?.baseUrl ?? "")
-      setModel(llm.api?.model ?? "")
-      // The key is write-only from the user's perspective; keep whatever the
-      // main process already holds unless a new one is typed.
-      setApiKey(llm.api?.apiKey ? "••••••••" : "")
-    }
-    if (tts && typeof tts.cfg_value === "number") setCfgValue(String(tts.cfg_value))
-  }, [llm, tts])
 
   const applyLlm = async () => {
     const bridge = desktop()
@@ -145,30 +98,36 @@ export function RuntimeSettingsPanel() {
     }
   }
 
-  const running = Boolean(voiceStatus?.running)
+  const running = Boolean((voiceStatus?.realtime as { managed?: boolean } | undefined)?.managed)
+  const streaming = Boolean(backend?.streamingVoice)
+  const streamingAsr = streaming && asrMode === "cloud"
+  const streamingTts = streaming && ttsMode === "cloud"
+  if (loading) return <p className="pane-note" role="status">正在读取配置…</p>
+  if (!backend) return <p className="pane-note" role="status">无法读取桌面配置，请在 Jarvis 桌面端打开设置。</p>
+  const rows = [
+    ["对话模型", llmModel],
+    ["会话管理", bridgeManaged ? "Jarvis · Pi" : "独立运行"],
+    ["语音识别", streamingAsr ? "本地 · X-ASR" : asrMode === "cloud" ? "云端 · MiMo" : "本地 · SenseVoice"],
+    ["语音合成", streamingTts ? "云端 · Qwen Audio" : ttsMode === "cloud" ? "云端 · MiMo" : "本地 · VoxCPM"],
+    ["唤醒词", String(backend.wakeWordPhrase || "未设置")],
+  ]
 
   return (
-    <div className="flex flex-col gap-5">
-      <section>
-        <p className="mb-2 text-[10px] font-semibold tracking-widest text-muted-foreground/70 uppercase">运行链路</p>
-        <LinkStatus
-          rows={[
-            { label: "Agent 桥接", value: bridgeManaged ? `bridge · ${String(backend?.bridgeUrl || "")}` : "未接入 bridge", tone: bridgeManaged ? "ok" : "warn" },
-            { label: "模型", value: llmModel, tone: "ok" },
-            { label: "LLM 模式", value: String(backend?.llmMode || "—"), tone: "muted" },
-            { label: "ASR", value: asrMode === "cloud" ? "云端 MiMo" : `本地 · ${asrMode}`, tone: "muted" },
-            { label: "TTS", value: ttsMode === "cloud" ? "云端 MiMo" : `本地 · ${ttsMode}`, tone: "muted" },
-            { label: "唤醒词", value: String(backend?.wakeWordPhrase || "—"), tone: "muted" },
-            { label: "语音服务", value: running ? "运行中" : "未启动", tone: running ? "ok" : "warn" },
-          ]}
-        />
-        <p className="mt-2 text-[11px] leading-relaxed text-muted-foreground">
-          {bridgeManaged
-            ? "当前由 Jarvis Pi bridge 独占会话与模型调用；下方 API 配置仅对脱离 bridge 的独立运行生效。"
-            : "未检测到 bridge，实时对话将直接使用下方 API 配置。"}
-        </p>
-      </section>
-
+    <div>
+      <h3>当前配置</h3>
+      <div className="option-group">
+        {rows.map(([label, value]) => (
+          <div className="option-row" key={label}>{label}<span className="pane-value">{value}</span></div>
+        ))}
+        <div className="option-row">语音服务<span className="pane-value">
+          {running ? "运行中" : "未由桌面端启动"}
+        </span></div>
+      </div>
+      {streaming && <p className="pane-note">
+        语音在本机转写，对话文本与上下文会发送给当前对话模型。
+        {streamingTts && "朗读文本会通过 OpenRouter 发送给 Qwen。"}
+      </p>}
+      <h3>更多设置</h3>
       {notice ? (
         <Alert variant={notice.tone === "error" ? "destructive" : "default"}>
           <AlertTitle>{notice.tone === "error" ? "出错了" : "已保存"}</AlertTitle>
@@ -176,8 +135,9 @@ export function RuntimeSettingsPanel() {
         </Alert>
       ) : null}
 
-      <section>
-        <p className="mb-2 text-[10px] font-semibold tracking-widest text-muted-foreground/70 uppercase">模型接口（独立运行时生效）</p>
+      <details className="pane-details" open={!bridgeManaged}>
+        <summary><Cable />独立模型接口<ChevronDown /></summary>
+        {bridgeManaged && <p className="pane-note">当前模型由 Jarvis 管理。以下配置只在独立运行时生效。</p>}
         <FieldGroup className="gap-3">
           <Field>
             <FieldLabel>接口地址</FieldLabel>
@@ -196,15 +156,10 @@ export function RuntimeSettingsPanel() {
             {saving ? "保存中…" : "应用模型配置"}
           </Button>
         </FieldGroup>
-      </section>
-
-      <Separator />
-
-      <section>
-        <p className="mb-2 text-[10px] font-semibold tracking-widest text-muted-foreground/70 uppercase">本地 TTS 备用参数</p>
-        <p className="mb-3 text-[11px] leading-relaxed text-muted-foreground">
-          云端 MiMo TTS 的音色由 bridge 的 set_tts_voice 工具管理；此处参数仅在本地 VoxCPM 备用链路上生效。
-        </p>
+      </details>
+      <details className="pane-details">
+        <summary><AudioLines />本地语音合成<ChevronDown /></summary>
+        <p className="pane-note">以下参数只对本地 VoxCPM 生效。</p>
         <FieldGroup className="gap-3">
           <Field>
             <FieldLabel>引导强度 CFG</FieldLabel>
@@ -214,14 +169,7 @@ export function RuntimeSettingsPanel() {
             保存本地 TTS 参数
           </Button>
         </FieldGroup>
-      </section>
-
-      <div className="flex items-center gap-2 text-[10px] text-muted-foreground/60">
-        <JarvisLogo className="size-3" />
-        <span>配置读写走 Electron 主进程 IPC，刷新界面不会丢失。</span>
-        {saving ? <LoaderCircle className="size-3 animate-spin" /> : null}
-        <Badge variant="outline" className="ml-auto text-[9px]">{String(backend?.httpBase || "8111")}</Badge>
-      </div>
+      </details>
     </div>
   )
 }

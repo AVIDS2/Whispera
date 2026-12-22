@@ -7,7 +7,7 @@ const THEME_KEY = "jarvis.react.theme"
 
 function readInitialTheme(): "light" | "dark" {
   try {
-    return globalThis.localStorage?.getItem(THEME_KEY) === "dark" ? "dark" : "dark"
+    return globalThis.localStorage?.getItem(THEME_KEY) === "light" ? "light" : "dark"
   } catch {
     return "dark"
   }
@@ -31,8 +31,17 @@ function App() {
   }, [theme])
 
   useEffect(() => {
-    window.dispatchEvent(new CustomEvent("whispera:character-settings", { detail: characterSettings }))
-  }, [characterSettings])
+    const syncCharacter = () => {
+      window.dispatchEvent(new CustomEvent("whispera:character-settings", { detail: characterSettings }))
+    }
+    const restoreScene = () => {
+      window.dispatchEvent(new CustomEvent("whispera:character-theme", { detail: { theme } }))
+      syncCharacter()
+    }
+    syncCharacter()
+    window.addEventListener("whispera:visual-ready", restoreScene)
+    return () => window.removeEventListener("whispera:visual-ready", restoreScene)
+  }, [characterSettings, theme])
 
   const updateCharacterSettings = (next: Partial<CharacterSettings>) => {
     setCharacterSettings((prev) => {
