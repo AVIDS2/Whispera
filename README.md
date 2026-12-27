@@ -2,6 +2,14 @@
 
 # Whispera
 
+## Jarvis 0.3.0 配套桌面端
+
+[下载 Windows x64 及资源包](https://github.com/AVIDS2/jarvis/releases/tag/v0.3.0) · [安装与模型说明](https://github.com/AVIDS2/jarvis#快速开始)
+
+这个分支为 Jarvis 提供 React 灵动岛、原创声波环、流式转写、本地语音合成和打断控制。按 Ctrl + J 输入文字，按 Ctrl + 逗号打开语音设置。基础安装使用 MeloTTS，EXE 加 --local-voice 可安装三套可选本地声音和话轮控制器。默认由 DeepSeek 处理文本和记忆提取。下文保留 Whispera 独立运行方式和原版演示。
+
+## Whispera standalone
+
 Whispera 是一个面向 Windows 的本地实时对话桌面应用。
 
 项目当前支持本地麦克风输入、VAD 打断、SenseVoice ASR、`llama-server` 本地大模型推理、可选的 VoxCPM 流式 TTS，以及可选的 `mem0` 长期记忆集成。
