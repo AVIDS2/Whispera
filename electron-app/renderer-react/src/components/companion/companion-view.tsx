@@ -1,31 +1,23 @@
 import "./companion-panels.css"
+import "./island.css"
 import { useState, useRef, useEffect } from "react"
 import {
-  Mic,
-  MicOff,
-  Send,
-  Settings2,
-  MessageSquare,
-  Sparkles,
-  AudioLines,
-  MessagesSquare,
-  Moon,
-  Sun,
-  X,
-  Plus,
+  Mic, MicOff, ArrowUp, Settings2, MessageCircle, Sparkles,
+  AudioLines, MessagesSquare, Moon, Sun, X, Plus, Network, ChevronUp, ChevronRight,
+  Minus, Maximize2, Square, LoaderCircle, History, MousePointer2, Headphones,
 } from "lucide-react"
-import { Button } from "@/components/ui/button"
-import { Badge } from "@/components/ui/badge"
-import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetTrigger } from "@/components/ui/sheet"
+import { Switch } from "@/components/ui/switch"
+import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { JarvisLogo } from "@/components/ui/jarvis-logo"
 import { CharacterSettingsPanel, type CharacterAction, type CharacterSettings } from "@/components/character/character-settings"
-import { RuntimeSettingsPanel } from "@/components/settings/runtime-settings"
+import { RuntimeSettingsPanel, desktop, engines, modes, type SpeechSettings } from "@/components/settings/runtime-settings"
+import { VolumeControl } from "@/components/settings/audio-controls"
 import { SessionPanel } from "@/components/settings/session-panel"
 import { ChatBubble } from "@/components/chat/chat-bubble"
 import { GrokCharacterHost } from "@/components/character/grok-character-host"
+import { MeshPanel, useMesh } from "./mesh-island"
 import { realtimeStore, type RuntimeState } from "@/lib/realtime-store"
-import { cn } from "@/lib/utils"
 
 type CompanionViewProps = {
   runtime: RuntimeState
@@ -37,339 +29,254 @@ type CompanionViewProps = {
   onTriggerCharacterAction: (action: CharacterAction) => void
 }
 
-export function CompanionView({
-  runtime,
-  characterSettings,
-  theme,
-  statusLabel,
-  onThemeChange,
-  onUpdateCharacterSettings,
-  onTriggerCharacterAction,
-}: CompanionViewProps) {
-  const [chatOpen, setChatOpen] = useState(false)
-  const [inputText, setInputText] = useState("")
-  const [creating, setCreating] = useState(false)
-  const [sessionIssue, setSessionIssue] = useState("")
-  const [starting, setStarting] = useState(false)
-  const scrollRef = useRef<HTMLDivElement>(null)
+type Panel = "chat" | "devices" | "quick"
+type Page = "character" | "runtime" | "sessions"
+const titles = { chat: "对话", devices: "跨端设备", quick: "快捷控制" }
+const links = [
+  ["character", "角色", Sparkles], ["runtime", "模型与语音", AudioLines], ["sessions", "会话", MessagesSquare],
+] as const
 
-  const isConnected = runtime.connection === "live"
-  const isSleeping = runtime.sleeping || runtime.phase === "sleeping"
-  const isSpeaking = runtime.phase === "speaking"
-  const isListening = runtime.phase === "listening"
-  const isThinking = runtime.phase === "thinking" || runtime.phase === "asr"
-  const isBusy = runtime.interrupting || isThinking || isSpeaking
-  // 未连接时胶囊岛必须回答"如何开启对话"：把整个岛收拢成一个显眼的主行动按钮。
-  const needsStart = !isConnected && runtime.connection !== "connecting"
-
-  const startConversation = () => {
-    if (starting || runtime.connection === "connecting") return
-    setStarting(true)
-    void realtimeStore
-      .connect(true)
-      .catch(() => undefined)
-      .finally(() => setStarting(false))
-  }
-
-  const lastMessageText = runtime.messages[runtime.messages.length - 1]?.text
-  // 自动滚动聊天到底部
+function Wave({ active }: { active: boolean }) {
+  const ref = useRef<HTMLSpanElement>(null)
   useEffect(() => {
-    if (chatOpen && scrollRef.current) {
-      scrollRef.current.scrollTop = scrollRef.current.scrollHeight
+    const el = ref.current
+    if (!active || !el || matchMedia("(prefers-reduced-motion: reduce)").matches) return
+    const samples = new Uint8Array(128)
+    let frame = 0
+    function draw() {
+      const analyser = window.__ttsAudioAnalyser
+      if (analyser) {
+        analyser.getByteFrequencyData(samples)
+        for (let i=0; i<7; i++) {
+          const bar = el!.children[i] as HTMLElement
+          bar.style.transform = "scaleY(" + (.14 + samples[1+i*2]/255*.86) + ")"
+        }
+      }
+      frame = requestAnimationFrame(draw)
     }
-  }, [chatOpen, runtime.messages.length, lastMessageText])
-
-  const handleSend = () => {
-    const text = inputText.trim()
-    if (!text || isBusy) return
-    if (realtimeStore.sendText(text)) setInputText("")
-  }
-
-  const handleKeyDown = (e: React.KeyboardEvent) => {
-    if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
-      e.preventDefault()
-      handleSend()
+    draw()
+    return () => {
+      cancelAnimationFrame(frame)
+      for (const bar of Array.from(el.children)) (bar as HTMLElement).style.removeProperty("transform")
     }
+  }, [active])
+  return <span ref={ref} className="island-wave" aria-hidden="true">{Array.from({length:7}, (_,i) => <i key={i}/>)}</span>
+}
+
+export function CompanionView({ runtime, characterSettings, theme, onThemeChange, onUpdateCharacterSettings, onTriggerCharacterAction }: CompanionViewProps) {
+  const [panel, setPanel] = useState<Panel | null>(null)
+  const [lastPanel, setLastPanel] = useState<Panel>("quick")
+  const [settings, setSettings] = useState<Page | null>(null)
+  const [lastPage, setLastPage] = useState<Page>("character")
+  const [input, setInput] = useState("")
+  const [speech, setSpeech] = useState<SpeechSettings | null>(null)
+  const [working, setWorking] = useState(false)
+  const [issue, setIssue] = useState("")
+  const scroll = useRef<HTMLDivElement>(null)
+  const textBox = useRef<HTMLInputElement>(null)
+  const sticky = useRef(true)
+  const quickButton = useRef<HTMLButtonElement>(null)
+  const isLive = runtime.connection === "live"
+  const sleeping = runtime.sleeping || runtime.phase === "sleeping"
+  const listening = isLive && runtime.micReady && !sleeping
+  const connecting = runtime.connection === "connecting"
+  const speaking = runtime.phase === "speaking"
+  const thinking = runtime.phase === "thinking" || runtime.phase === "asr"
+  const busy = runtime.interrupting || thinking || speaking
+  const interruptible = speaking || runtime.phase === "thinking"
+  const follow = characterSettings.followPointer && !characterSettings.manualHold && !characterSettings.paused
+  const phase = connecting ? "connecting" : sleeping ? "sleeping" : speaking ? "speaking" : thinking ? "thinking" : listening ? "listening" : "idle"
+  const primary = runtime.interrupting ? "正在停止" : connecting ? "正在连接" : speaking ? "正在回应" : thinking ? (runtime.phase === "asr" ? "正在识别" : "正在思考") : sleeping ? "唤醒 Jarvis" : listening ? "正在聆听" : "开始语音对话"
+  const voiceLabel = interruptible ? "停止回应" : listening ? "进入待机" : primary
+  const engine = speech ? engines[speech.engine]?.split(" · ")[0] : null
+  const subtitle = connecting ? "正在准备语音服务" : interruptible ? "轻点停止" : sleeping ? "轻点唤醒" : [engine, speech && modes[speech.mode]].filter(Boolean).join("  ·  ") || "轻点开启麦克风"
+  const latestText = runtime.messages.at(-1)?.text
+
+  function show(next: Panel | null) {
+    if (next) setLastPanel(next)
+    setPanel(next)
+  }
+  function toggle(next: Panel) { show(next === panel ? null : next) }
+  function openSettings(page: Page) {
+    setLastPage(page)
+    setSettings(page)
+  }
+  const mesh = useMesh(panel === "devices", kind => {
+    if (kind === "stop" && interruptible) realtimeStore.interrupt()
+    if (kind === "resume") show("chat")
+  })
+
+  useEffect(() => {
+    void realtimeStore.bootstrap()
+    let disposed = false
+    const sync = () => { void desktop().getSpeechSettings?.().then(next => {
+      if (!disposed) setSpeech(next)
+    }).catch(() => {}) }
+    sync()
+    window.addEventListener("jarvis:speech-settings", sync)
+    return () => { disposed = true; window.removeEventListener("jarvis:speech-settings", sync) }
+  }, [])
+
+  useEffect(() => {
+    if (panel !== "chat") return
+    sticky.current = true
+    textBox.current?.focus({ preventScroll: true })
+  }, [panel])
+  useEffect(() => {
+    if (panel === "chat" && sticky.current && scroll.current) scroll.current.scrollTop = scroll.current.scrollHeight
+  }, [panel, runtime.messages.length, latestText])
+  useEffect(() => {
+    const keyboard = (event: KeyboardEvent) => {
+      if (settings || event.isComposing || event.repeat || event.defaultPrevented) return
+      if (event.key === "Escape" && panel) { show(null); quickButton.current?.focus() }
+      if (!(event.ctrlKey || event.metaKey)) return
+      if (event.key === ",") { event.preventDefault(); openSettings("runtime") }
+      if (event.key.toLowerCase() === "j") { event.preventDefault(); show(panel === "chat" ? null : "chat") }
+    }
+    const dismiss = (event: PointerEvent) => {
+      if (!settings && panel && !(event.target as Element).closest(".voice-island, .shell-header")) show(null)
+    }
+    window.addEventListener("keydown", keyboard)
+    window.addEventListener("pointerdown", dismiss)
+    return () => { window.removeEventListener("keydown", keyboard); window.removeEventListener("pointerdown", dismiss) }
+  }, [settings,panel])
+
+  const act = async (fn: () => Promise<unknown>, message: string) => {
+    if (working || connecting) return
+    setWorking(true)
+    setIssue("")
+    try { await fn() } catch { setIssue(message) } finally { setWorking(false) }
+  }
+  function activate() {
+    if (interruptible) { realtimeStore.interrupt(); return }
+    void act(async () => {
+      if (listening) { await realtimeStore.setSleeping(true); return }
+      if (!isLive || !runtime.micReady) await realtimeStore.connect(true)
+      if (sleeping) await realtimeStore.setSleeping(false)
+    }, "无法开启语音，请检查麦克风权限。")
+  }
+  const create = () => void act(async () => {
+    await realtimeStore.createSession()
+    setInput("")
+    show("chat")
+  }, "新建会话失败，请稍后再试。")
+  const send = () => {
+    const text = input.trim()
+    if (!text || busy) return
+    void act(async () => {
+      if (!isLive) await realtimeStore.connect(false)
+      if (sleeping) await realtimeStore.setSleeping(false)
+      if (!realtimeStore.sendText(text)) throw new Error()
+      sticky.current = true
+      setInput("")
+      textBox.current?.focus()
+    }, "消息未发送，已保留草稿。")
+  }
+  function changeMode(mode: string) {
+    if (!speech || speech.mode === mode) return
+    void act(async () => {
+      const value = await desktop().saveSpeechSettings?.({ ...speech, mode })
+      if (!value) throw new Error()
+      setSpeech(value)
+    }, "无法保存对话方式。")
   }
 
-  const toggleSleep = () => {
-    void realtimeStore.setSleeping(!isSleeping)
-  }
+  return <div className="companion-shell" data-panel={panel ?? "closed"} data-phase={phase}>
+    <header className="shell-header app-drag-region">
+      <div className="shell-brand"><JarvisLogo/><strong>Jarvis</strong></div>
+      {mesh && <button className="mesh-indicator app-no-drag" aria-expanded={panel === "devices"} aria-label="跨端设备" title={mesh.notice || "跨端设备"}
+        onClick={() => toggle("devices")}><i data-online={!mesh.offline && mesh.online > 0}/>{mesh.offline ? "跨端离线" : mesh.online+"/"+mesh.total+" 在线"}{mesh.notice && <span className="mesh-notice">{mesh.notice}</span>}<ChevronRight/></button>}
+      <nav className="shell-tools app-no-drag" aria-label="工作区">
+        <button title="新建对话" aria-label="新建对话" onClick={create} disabled={busy || working || connecting}><Plus/></button>
+        <button title="历史会话" aria-label="历史会话" onClick={() => openSettings("sessions")}><History/></button>
+        <button title="切换主题" aria-label="切换主题" onClick={() => onThemeChange(theme === "dark" ? "light" : "dark")}>{theme === "dark" ? <Sun/> : <Moon/>}</button>
+        <button title="设置 · Ctrl + ," aria-label="设置" onClick={() => openSettings("runtime")}><Settings2/></button>
+      </nav>
+      {window.desktopWindow && <div className="shell-windows app-no-drag">
+        <button title="最小化" aria-label="最小化" onClick={() => void window.desktopWindow?.minimize?.()}><Minus/></button>
+        <button title="最大化或还原" aria-label="最大化或还原" onClick={() => void window.desktopWindow?.toggleMaximize?.()}><Maximize2/></button>
+        <button title="隐藏到托盘" aria-label="隐藏到托盘" onClick={() => void window.desktopWindow?.close?.()}><X/></button>
+      </div>}
+    </header>
+    <main className="ambient-stage">
+      <div className="orb-anchor">
+        <div className="orb-light" />
+        <div className="orb-reflection"/>
+        <GrokCharacterHost phase={runtime.phase} />
+      </div>
+    </main>
 
-  return (
-    <div className="relative flex h-screen w-screen flex-col overflow-hidden bg-background text-foreground select-none">
-      {/* 顶部极简沉浸拖拽控制栏 */}
-      <header className="app-drag-region z-30 flex h-12 w-full shrink-0 items-center justify-between px-4 transition-colors">
-        {/* 左侧：品牌与状态标识 */}
-        <div className="flex items-center gap-2.5">
-          <div className="flex size-7 items-center justify-center rounded-xl bg-primary/10 text-primary shadow-xs">
-            <JarvisLogo className="size-4" />
+    <div className="voice-island app-no-drag" data-open={!!panel} data-view={lastPanel}>
+      {(issue || runtime.error) && <button className="island-error" role="alert" onClick={() => {
+        if (issue) setIssue("")
+        else realtimeStore.clearError()
+      }}>{issue || runtime.error}<X/></button>}
+      <section className="island-content" aria-hidden={!panel} inert={!panel} aria-label={titles[lastPanel]}>
+        <div key={lastPanel} className="island-page">
+          <div className="island-title">
+            <strong>{titles[lastPanel]}</strong>
+            {lastPanel === "chat" && <button onClick={() => openSettings("sessions")} title="历史会话" aria-label="打开历史会话"><History/></button>}
+            {lastPanel === "quick" && <button onClick={() => openSettings("runtime")} title="模型与语音" aria-label="模型与语音"><Settings2/></button>}
+            <button onClick={() => show(null)} title="收起" aria-label="收起面板"><X/></button>
           </div>
-          <span className="text-xs font-bold tracking-wider uppercase opacity-85">Jarvis</span>
-          <span className="text-[10px] text-muted-foreground/40">•</span>
-          <div className="flex items-center gap-1.5">
-            <span
-              className={cn(
-                "size-2 rounded-full transition-all duration-500",
-                isConnected ? "bg-emerald-500 shadow-[0_0_8px_rgba(16,185,129,0.5)]" : "bg-muted-foreground/40"
-              )}
-            />
-            <span className="text-[11px] font-medium text-muted-foreground">{statusLabel}</span>
-          </div>
-        </div>
-
-        {/* 右侧：快捷工具项 */}
-        <div className="app-no-drag flex items-center gap-1">
-          {/* 主题切换 */}
-          <Button
-            variant="ghost"
-            size="icon-xs"
-            className="rounded-full text-muted-foreground hover:text-foreground"
-            onClick={() => onThemeChange(theme === "dark" ? "light" : "dark")}
-            title="切换界面主题"
-          >
-            {theme === "dark" ? <Sun className="size-3.5" /> : <Moon className="size-3.5" />}
-          </Button>
-
-          {/* 会话新建 */}
-          <Button
-            variant="ghost"
-            size="icon-xs"
-            className="rounded-full text-muted-foreground hover:text-foreground"
-            disabled={creating || isBusy || starting}
-            onClick={async () => {
-              setCreating(true)
-              setSessionIssue("")
-              try {
-                await realtimeStore.bootstrap()
-                await realtimeStore.createSession()
-              } catch {
-                setSessionIssue("新建会话失败，请检查服务连接。")
-              } finally {
-                setCreating(false)
-              }
-            }}
-            title="开启新对话上下文"
-          >
-            <Plus className="size-3.5" />
-          </Button>
-
-          {/* 角色 / 运行环境 / 会话 设置抽屉 */}
-          <Sheet onOpenChange={(open) => { if (open) void realtimeStore.bootstrap() }}>
-            <SheetTrigger render={
-              <Button
-                variant="ghost"
-                size="icon-xs"
-                className="rounded-full text-muted-foreground hover:text-foreground"
-                title="角色、运行环境与会话设置"
-              >
-                <Settings2 className="size-3.5" />
-              </Button>
-            } />
-            <SheetContent side="right" className="companion-pane app-no-drag">
-              <SheetHeader className="pane-header">
-                <SheetTitle className="flex items-center gap-2 text-sm font-semibold">
-                  <Settings2 className="size-4" />
-                  设置
-                </SheetTitle>
-              </SheetHeader>
-              <Tabs defaultValue="character" className="pane-tabs min-h-0 flex-1 gap-0">
-                <TabsList className="pane-nav">
-                  <TabsTrigger value="character"><Sparkles />角色</TabsTrigger>
-                  <TabsTrigger value="runtime"><AudioLines />模型与语音</TabsTrigger>
-                  <TabsTrigger value="sessions"><MessagesSquare />会话</TabsTrigger>
-                </TabsList>
-                <TabsContent value="character" className="pane-page">
-                  <CharacterSettingsPanel
-                    settings={characterSettings}
-                    onSettingsChange={onUpdateCharacterSettings}
-                    onAction={onTriggerCharacterAction}
-                  />
-                </TabsContent>
-                <TabsContent value="runtime" className="pane-page">
-                  <RuntimeSettingsPanel />
-                </TabsContent>
-                <TabsContent value="sessions" className="pane-page">
-                  <SessionPanel />
-                </TabsContent>
-              </Tabs>
-            </SheetContent>
-          </Sheet>
-        </div>
-      </header>
-
-      {sessionIssue && (
-        <button className="absolute top-14 right-4 z-30 flex items-center gap-2 rounded-full bg-muted px-4 py-2 text-xs"
-          onClick={() => setSessionIssue("")}>{sessionIssue}<X className="size-3" /></button>
-      )}
-
-      {/* 核心舞台：Grok-Bot 39态数字生命主体 */}
-      <main className="relative flex-1 flex flex-col items-center justify-center p-0">
-        {/* 背景环形光晕 */}
-        <div
-          className={cn(
-            "presence-ambient-halo",
-            isSleeping
-              ? "presence-ambient-halo--sleeping"
-              : runtime.phase === "error"
-              ? "presence-ambient-halo--error"
-              : isSpeaking
-              ? "presence-ambient-halo--speaking"
-              : isThinking
-              ? "presence-ambient-halo--thinking"
-              : isListening
-              ? "presence-ambient-halo--listening"
-              : "presence-ambient-halo--idle"
-          )}
-        />
-
-        {/* 角色全尺寸挂载区域 */}
-        <div className="relative size-full max-h-[680px] max-w-[680px] flex items-center justify-center">
-          <GrokCharacterHost phase={runtime.phase} />
-        </div>
-
-        {/* 悬浮灵动交互胶囊岛 (Dynamic Island / Action Bar) */}
-        <div className="absolute bottom-6 z-20 flex flex-col items-center gap-2.5">
-          {needsStart ? (
-            <>
-              <Button
-                size="lg"
-                className="h-12 rounded-full px-6 text-sm shadow-2xl ring-2 ring-primary/30 transition-transform hover:scale-[1.02] active:scale-95"
-                onClick={startConversation}
-                disabled={starting || runtime.connection === "connecting"}
-              >
-                <Mic className="size-4" />
-                {starting || runtime.connection === "connecting" ? "正在连接…" : "开始语音对话"}
-              </Button>
-              <p className="text-[11px] text-muted-foreground/70">
-                启动后持续聆听，直接开口说话即可；文字输入在对话记录里。
-              </p>
-            </>
-          ) : (
-            <>
-              {isConnected && !isSleeping && runtime.messages.length === 0 ? (
-                <p className="text-[11px] text-muted-foreground/70">直接开口说话 · 或点右侧气泡打开文字输入</p>
-              ) : null}
-              <div className="flex items-center gap-2 rounded-full border border-border/40 bg-background/80 p-1.5 shadow-2xl backdrop-blur-xl transition-all hover:border-border/80">
-                {/* 语音开关 / 待机状态切换 */}
-                <Button
-                  variant={isSleeping ? "outline" : "default"}
-                  size="icon"
-                  className={cn(
-                    "rounded-full transition-transform active:scale-95 shadow-xs",
-                    !isSleeping && isSpeaking && "animate-pulse ring-2 ring-sky-500/50",
-                    !isSleeping && isListening && "ring-2 ring-emerald-500/50"
-                  )}
-                  onClick={toggleSleep}
-                  title={isSleeping ? "唤醒 Jarvis" : "休眠 Jarvis"}
-                >
-                  {isSleeping ? <MicOff className="size-4 text-muted-foreground" /> : <Mic className="size-4" />}
-                </Button>
-
-                {/* 灵动状态文本指示 */}
-                <div className="flex flex-col px-2 min-w-[120px]">
-                  <span className="text-xs font-semibold leading-tight">
-                    {isSleeping
-                      ? "已休眠 (待唤醒)"
-                      : isSpeaking
-                      ? "Jarvis 正在回应"
-                      : isThinking
-                      ? "正在思考..."
-                      : isListening
-                      ? "正在聆听中..."
-                      : "随时待命"}
-                  </span>
-                  <span className="text-[10px] text-muted-foreground truncate">
-                    {runtime.backend.llmModel || "Jarvis"}
-                  </span>
-                </div>
-
-                {/* 展开/收起对话面板按钮 */}
-                <Button
-                  variant={chatOpen ? "secondary" : "ghost"}
-                  size="icon"
-                  className="relative rounded-full text-muted-foreground hover:text-foreground"
-                  onClick={() => setChatOpen(!chatOpen)}
-                  title={chatOpen ? "收起对话流" : "查看对话记录"}
-                >
-                  <MessageSquare className="size-4" />
-                  {runtime.messages.length > 0 && !chatOpen && (
-                    <span className="absolute top-1.5 right-1.5 flex size-2">
-                      <span className="absolute inline-flex size-full animate-ping rounded-full bg-primary opacity-75" />
-                      <span className="relative inline-flex size-2 rounded-full bg-primary" />
-                    </span>
-                  )}
-                </Button>
-              </div>
-            </>
-          )}
-        </div>
-      </main>
-
-      {/* 悬浮沉浸式对话流抽屉 / 弹层 */}
-      {chatOpen && (
-        <div className="chat-pane absolute inset-x-4 top-14 bottom-24 z-20 mx-auto flex max-w-2xl flex-col overflow-hidden rounded-3xl border border-border/50 bg-background/85 shadow-2xl backdrop-blur-2xl animate-in fade-in zoom-in-95 duration-200">
-          {/* 对话弹层顶栏 */}
-          <div className="flex h-11 items-center justify-between border-b border-border/40 px-4">
-            <div className="flex items-center gap-2">
-              <MessageSquare className="size-4 text-primary" />
-              <span className="text-xs font-semibold">对话记录</span>
-              <Badge variant="outline" className="text-[10px] py-0 px-1.5">
-                {runtime.messages.length} 条
-              </Badge>
+          {lastPanel === "devices" && <MeshPanel info={mesh}/>}
+          {lastPanel === "quick" && <div className="island-quick">
+            {speech && <div className="mode-picker" role="group" aria-label="对话方式" data-mode={speech.mode}>
+              {Object.entries(modes).map(([key,label]) => <button key={key} disabled={working || connecting} onClick={() => changeMode(key)} aria-pressed={speech.mode === key}>{label}</button>)}
+            </div>}
+            <VolumeControl />
+            <button className="quick-row" onClick={() => openSettings("runtime")}><Headphones/>声音与麦克风<span>{engine}</span><ChevronRight/></button>
+            <div className="quick-row"><MousePointer2/>跟随指针<Switch aria-label="跟随指针" checked={follow} onCheckedChange={on => onUpdateCharacterSettings(on ? { followPointer:true, paused:false, manualHold:false } : { followPointer:false })}/></div>
+            <div className="quick-tray">
+              <button onClick={() => openSettings("character")}><Sparkles/>角色</button>
+              <button onClick={() => show("devices")}><Network/>设备</button>
+              <button disabled={!runtime.micReady || busy || working} onClick={() => void act(async () => {
+                if (sleeping) await realtimeStore.setSleeping(false)
+                await realtimeStore.muteMicrophone()
+              }, "麦克风关闭失败。")}><MicOff/>{runtime.micReady ? "关麦" : "已关麦"}</button>
             </div>
-            <Button
-              variant="ghost"
-              size="icon-xs"
-              className="rounded-full text-muted-foreground hover:text-foreground"
-              aria-label="关闭对话记录"
-              onClick={() => setChatOpen(false)}
-            >
-              <X className="size-3.5" />
-            </Button>
-          </div>
-
-          {/* 消息滚动列表 */}
-          <div ref={scrollRef} className="flex-1 overflow-y-auto p-4 space-y-2">
-            {runtime.messages.length === 0 ? (
-              <div className="flex h-full flex-col items-center justify-center text-center text-muted-foreground/60">
-                <JarvisLogo className="mb-2 size-8 stroke-[1.5] text-primary/40" />
-                <p className="text-xs">开始一段对话</p>
-                <p className="text-[11px] mt-0.5">直接说话，或在下方输入消息</p>
-              </div>
-            ) : (
-              runtime.messages.map((message) => (
-                <ChatBubble key={message.id} message={message} />
-              ))
-            )}
-          </div>
-
-          {/* 底部极简文本输入框 */}
-          <div className="border-t border-border/40 p-2.5 bg-background/50">
-            <div className="flex items-center gap-2 rounded-2xl border border-border/60 bg-muted/30 px-3 py-1.5 focus-within:border-primary/60 focus-within:ring-1 focus-within:ring-primary/20">
-              <input
-                type="text"
-                value={inputText}
-                onChange={(e) => setInputText(e.target.value)}
-                onKeyDown={handleKeyDown}
-                placeholder={isBusy ? "Jarvis 正在生成回应..." : "输入消息并回车..."}
-                disabled={isBusy}
-                className="min-w-0 flex-1 bg-transparent text-sm outline-hidden placeholder:text-muted-foreground/60"
-              />
-              <Button
-                variant="ghost"
-                size="icon-xs"
-                className="size-6 rounded-full text-primary disabled:opacity-40"
-                aria-label="发送消息"
-                onClick={handleSend}
-                disabled={!inputText.trim() || isBusy}
-              >
-                <Send className="size-3" />
-              </Button>
+          </div>}
+          {lastPanel === "chat" && <>
+            <div className="conversation-flow" ref={scroll} onScroll={({currentTarget: el}) => {
+              sticky.current = el.scrollHeight - el.scrollTop - el.clientHeight < 45
+            }}>
+              {!runtime.messages.length ? <div className="chat-empty"><MessageCircle/><strong>想聊点什么？</strong><span>可以直接打字，无需打开麦克风</span></div>
+                : runtime.messages.map(message => <ChatBubble key={message.id} message={message}/>)}
             </div>
-          </div>
+            <form className="island-compose" onSubmit={event => { event.preventDefault(); send() }}>
+              <input ref={textBox} value={input} onChange={event => setInput(event.target.value)}
+                onKeyDown={event => { if (event.key === "Enter" && event.nativeEvent.isComposing) event.preventDefault() }}
+                aria-label="输入消息" placeholder={busy ? "可先输入下一条消息" : "给 Jarvis 发消息"} />
+              <button aria-label="发送消息" type="submit" disabled={!input.trim() || busy || working || connecting}><ArrowUp/></button>
+            </form>
+          </>}
         </div>
-      )}
+      </section>
+
+      <div className="island-bar">
+        <button className="voice-main" disabled={connecting || runtime.interrupting || (!interruptible && working)}
+          onClick={activate} aria-label={voiceLabel} title={voiceLabel}>
+          <span className="voice-core">{connecting ? <LoaderCircle className="spin-icon"/> : interruptible ? <Square fill="currentColor"/> : sleeping ? <Moon/> : <Mic/>}</span>
+          <span className="voice-label" aria-live="polite"><strong key={primary}>{primary}</strong><small>{subtitle}</small></span>
+          <Wave active={speaking}/>
+        </button>
+        <button className="island-round" title="文字对话 · Ctrl + J" aria-label="文字对话" aria-expanded={panel === "chat"} onClick={() => toggle("chat")}><MessageCircle/></button>
+        <button className="island-round" ref={quickButton} title={panel ? "收起" : "快捷控制"} aria-label={panel ? "收起灵动岛" : "快捷控制"} aria-expanded={!!panel}
+          onClick={() => show(panel ? null : "quick")}><ChevronUp className="island-chevron"/></button>
+      </div>
     </div>
-  )
+    <Sheet open={!!settings} onOpenChange={open => {if (!open) setSettings(null)}}>
+      <SheetContent side="right" className="companion-pane app-no-drag">
+        <SheetHeader className="pane-header"><SheetTitle className="flex items-center gap-2"><Settings2 className="size-4"/>设置</SheetTitle></SheetHeader>
+        <Tabs value={settings ?? lastPage} onValueChange={page => openSettings(page as Page)} className="pane-tabs min-h-0 flex-1 gap-0">
+          <TabsList className="pane-nav">{links.map(([key, title, Icon]) => <TabsTrigger key={key} value={key}><Icon/>{title}</TabsTrigger>)}</TabsList>
+          <TabsContent value="character" className="pane-page">
+            <CharacterSettingsPanel settings={characterSettings} onSettingsChange={onUpdateCharacterSettings} onAction={onTriggerCharacterAction}/>
+          </TabsContent>
+          <TabsContent value="runtime" className="pane-page"><RuntimeSettingsPanel/></TabsContent>
+          <TabsContent value="sessions" className="pane-page"><SessionPanel/></TabsContent>
+        </Tabs>
+      </SheetContent>
+    </Sheet>
+  </div>
 }

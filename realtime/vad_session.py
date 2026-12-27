@@ -65,6 +65,7 @@ class VADTurnTiming:
 
 class RealtimeSession:
     """Voice turn state machine used by the realtime assistant backend."""
+    overlap = None
 
     def __init__(self, vad_path: str, config: VADConfig | None = None):
         self.config = config or VADConfig()
@@ -104,6 +105,18 @@ class RealtimeSession:
             frame = chunk[i : i + window]
             prob = self.vad(frame, self.config.sample_rate)
             frame_processed_at = perf_counter()
+            if self.overlap is not None and not self.speaking:
+                confirmed = self.overlap.filter(frame, prob, self.generating, self.config.threshold,
+                                                frame_processed_at)
+                if confirmed is not None:
+                    self.ring.clear()
+                    self.buffer.clear()
+                    self.speech_samples = 0
+                    if not confirmed:
+                        continue
+                    self.buffer = confirmed[:-1]
+                    self.speech_samples = sum(map(len, self.buffer))
+                    self._speech_started_at = frame_processed_at - self.speech_samples / self.config.sample_rate
             if prob > self.config.threshold:
                 self.silence_samples = 0
                 self.tail_silence = 0

@@ -49,6 +49,8 @@ export type RuntimeState = {
   sleeping: boolean
   serviceReady: boolean
   micReady: boolean
+  microphoneId: string
+  volume: number
   messages: ConversationMessage[]
   sessions: JarvisSession[]
   sessionsLoading: boolean
@@ -64,7 +66,25 @@ type VoiceEvent = {
   [key: string]: unknown
 }
 
+export type MeshInfo = {
+  environment?: {soc_c?: number | null; free_mb?: number | null; c3?: boolean; activity?: boolean; quiet?: boolean}
+  command?: {id: string; kind: "resume" | "stop"}
+  notice?: string
+  offline?: boolean
+  online: number
+  total: number
+  version: string
+  verified: boolean
+  roles: string[]
+  goal?: string
+  phase?: string
+  planner: boolean
+  count?: number
+  checked?: number
+}
 type DesktopApp = {
+  meshStatus?: () => Promise<MeshInfo | null>
+  meshOpen?: () => Promise<void>
   getInfo?: () => Promise<{ version?: string }>
   getBackendConfig?: () => Promise<Partial<BackendConfig>>
   getJarvisSessionId?: () => Promise<string | null>
@@ -109,6 +129,9 @@ declare global {
 }
 
 const SESSION_KEY = "jarvis.realtime.session-id"
+const VOLUME_KEY = "jarvis.realtime.volume"
+const MICROPHONE_KEY = "jarvis.realtime.microphone"
+const initialVolume = Number(globalThis.localStorage?.getItem(VOLUME_KEY) ?? "1")
 const SAMPLE_RATE = 16_000
 const RESPONSE_TIMEOUT_MS = 90_000
 const MAX_SETTLED_REQUEST_IDS = 64
@@ -136,6 +159,8 @@ const initialState: RuntimeState = {
   sleeping: false,
   serviceReady: false,
   micReady: false,
+  microphoneId: globalThis.localStorage?.getItem(MICROPHONE_KEY) || "",
+  volume: Number.isFinite(initialVolume) ? Math.min(1, Math.max(0, initialVolume)) : 1,
   messages: [],
   sessions: [],
   sessionsLoading: false,
@@ -209,8 +234,11 @@ class RealtimeStore {
   private speechEndAt: number | null = null
   private playbackContext: AudioContext | null = null
   private playbackAnalyser: AnalyserNode | null = null
+  private playbackGain: GainNode | null = null
+  private ducked = false
   private playbackNextTime = 0
   private playbackSources = new Set<AudioBufferSourceNode>()
+  private playbackGap: ReturnType<typeof setTimeout> | null = null
   private currentUserId: string | null = null
   private currentAssistantId: string | null = null
   private activeAssistantRequestId: string | null = null
@@ -528,19 +556,70 @@ class RealtimeStore {
       this.playbackAnalyser = this.playbackContext.createAnalyser()
       this.playbackAnalyser.fftSize = 256
       this.playbackAnalyser.smoothingTimeConstant = 0.82
-      this.playbackAnalyser.connect(this.playbackContext.destination)
+      this.playbackGain = this.playbackContext.createGain()
+      this.playbackGain.gain.value = this.state.volume
+      this.playbackAnalyser.connect(this.playbackGain)
+      this.playbackGain.connect(this.playbackContext.destination)
       window.__ttsAudioAnalyser = this.playbackAnalyser
       this.playbackNextTime = 0
     }
     if (this.playbackContext.state === "suspended") await this.playbackContext.resume()
   }
 
+  private openInput(id: string) {
+    return navigator.mediaDevices.getUserMedia({
+      audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true,
+        ...(id ? { deviceId: { exact: id } } : {}) },
+    })
+  }
+
+  async selectMicrophone(id: string) {
+    if (this.state.microphoneId === id) return
+    const context = this.micContext
+    const processor = this.micProcessor
+    if (this.micStream && context && processor) {
+      // Keep the active track alive until the replacement is connected.
+      const stream = await this.openInput(id)
+      try {
+        if (context !== this.micContext || processor !== this.micProcessor) throw new Error("录音已关闭")
+        const source = context.createMediaStreamSource(stream)
+        source.connect(processor)
+        this.micSource?.disconnect()
+        this.micStream.getTracks().forEach(track => track.stop())
+        this.micSource = source
+        this.micStream = stream
+      } catch (error) {
+        stream.getTracks().forEach(track => track.stop())
+        throw error
+      }
+    }
+    globalThis.localStorage?.setItem(MICROPHONE_KEY, id)
+    this.update({ microphoneId: id })
+  }
+
+  async muteMicrophone() {
+    await this.releaseMicrophone()
+    this.update({ micReady: false })
+  }
+
+  setVolume(value: number) {
+    if (!Number.isFinite(value)) return
+    const volume = Math.min(1, Math.max(0, value))
+    globalThis.localStorage?.setItem(VOLUME_KEY, String(volume))
+    this.update({ volume })
+    this.duckPlayback(this.ducked)
+  }
+
   private async ensureMicrophone() {
     if (this.micStream && this.micContext && this.micProcessor && this.micSource) return
-    const stream = await navigator.mediaDevices.getUserMedia({
-      audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+    const stream = await this.openInput(this.state.microphoneId).catch(async error => {
+      if (!this.state.microphoneId || !["OverconstrainedError", "NotFoundError"].includes(error.name)) throw error
+      await this.selectMicrophone("")
+      return this.openInput("")
     })
+    this.micStream = stream
     const context = new AudioContext({ sampleRate: SAMPLE_RATE })
+    this.micContext = context
     await context.resume()
     const source = context.createMediaStreamSource(stream)
     let processor: AudioWorkletNode | ScriptProcessorNode
@@ -569,8 +648,6 @@ class RealtimeStore {
     }
     source.connect(processor)
     processor.connect(context.destination)
-    this.micStream = stream
-    this.micContext = context
     this.micSource = source
     this.micProcessor = processor
     this.update({ micReady: true })
@@ -623,6 +700,7 @@ class RealtimeStore {
         openedSocket.send(JSON.stringify({
           type: "session.start",
           client: "electron-react-shell",
+          playback_feedback: true,
           session_id: this.state.sessionId || this.ensureSessionId(),
           tts_options: {},
           logging_enabled: false,
@@ -715,6 +793,12 @@ class RealtimeStore {
           errorRecoverable: false,
         })
         break
+      case "speech.fallback":
+        this.update({ error: "当前合成服务暂不可用，本轮已切回本地 MeloTTS。" })
+        break
+      case "playback.duck":
+        this.duckPlayback(Boolean(message.active))
+        break
       case "vad":
         if (message.speaking) {
           if (this.playbackSources.size || this.state.phase === "speaking" || this.state.phase === "thinking") {
@@ -778,8 +862,7 @@ class RealtimeStore {
         this.updateMessage(this.currentAssistantId, { text: `${this.state.messages.find((item) => item.id === this.currentAssistantId)?.text || ""}${String(message.content || "")}` })
         break
       case "assistant.audio.start":
-        if (!this.acceptsAssistantEvent(message)) break
-        this.update({ phase: "speaking", visualState: "speaking" })
+        // The engine can still be loading. Signal playback at the first PCM.
         break
       case "assistant.audio.chunk":
         if (!this.acceptsAssistantEvent(message)) break
@@ -1021,10 +1104,25 @@ class RealtimeStore {
     const source = this.playbackContext.createBufferSource()
     source.buffer = buffer
     source.connect(this.playbackAnalyser || this.playbackContext.destination)
+    if (this.playbackGap !== null) {
+      clearTimeout(this.playbackGap)
+      this.playbackGap = null
+    } else if (!this.playbackSources.size) {
+      this.reportPlayback(true)
+    }
+    if (this.state.phase !== "speaking") this.update({ phase: "speaking", visualState: "speaking" })
     this.playbackSources.add(source)
     source.onended = () => {
-      this.playbackSources.delete(source)
-      if (!this.playbackSources.size && this.state.phase === "speaking") this.update({ phase: "listening", visualState: "idle" })
+      if (!this.playbackSources.delete(source) || this.playbackSources.size) return
+      const finish = () => {
+        this.playbackGap = null
+        if (this.playbackSources.size || epoch !== this.playbackEpoch) return
+        this.reportPlayback(false)
+        if (this.state.phase === "speaking") this.update({ phase: "listening", visualState: "idle" })
+      }
+      // One late packet should not reset the turn detector and flash the island.
+      if (this.currentAssistantId) this.playbackGap = setTimeout(finish, 115)
+      else finish()
     }
     const startAt = Math.max(this.playbackContext.currentTime + 0.012, this.playbackNextTime || 0)
     source.start(startAt)
@@ -1038,8 +1136,27 @@ class RealtimeStore {
     this.playbackNextTime = startAt + buffer.duration
   }
 
+  private duckPlayback(active: boolean) {
+    this.ducked = active
+    if (!this.playbackGain || !this.playbackContext) return
+    const gain = this.playbackGain.gain
+    const now = this.playbackContext.currentTime
+    gain.cancelScheduledValues(now)
+    gain.setTargetAtTime(this.state.volume * (active ? 0.35 : 1), now, active ? 0.018 : 0.045)
+  }
+
+  private reportPlayback(active: boolean) {
+    if (!active) this.duckPlayback(false)
+    if (this.ws?.readyState === WebSocket.OPEN) {
+      this.ws.send(JSON.stringify({ type: "playback.state", active }))
+    }
+  }
+
   private stopPlayback() {
     this.playbackEpoch++
+    if (this.playbackSources.size || this.playbackGap !== null) this.reportPlayback(false)
+    if (this.playbackGap !== null) clearTimeout(this.playbackGap)
+    this.playbackGap = null
     for (const source of this.playbackSources) {
       try { source.stop() } catch { /* already ended */ }
     }
@@ -1052,12 +1169,13 @@ class RealtimeStore {
     if (this.micProcessor && "port" in this.micProcessor) this.micProcessor.port.close()
     else if (this.micProcessor) this.micProcessor.onaudioprocess = null
     this.micSource?.disconnect()
-    if (this.micContext && this.micContext.state !== "closed") await this.micContext.close().catch(() => undefined)
+    const context = this.micContext
     this.micStream?.getTracks().forEach((track) => track.stop())
     this.micProcessor = null
     this.micSource = null
     this.micContext = null
     this.micStream = null
+    if (context && context.state !== "closed") await context.close().catch(() => undefined)
   }
 
   async shutdownRenderer() {

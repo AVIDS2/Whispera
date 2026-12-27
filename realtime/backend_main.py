@@ -38,6 +38,10 @@ from .turn_capture import TurnCaptureRecorder
 from .tts_types import TTSRequestOptions, TTSRuntimeConfig
 from .smart_turn import PauseDetector
 from .streaming_voice import LocalSpeech, PendingTranscript, StreamingRecognizer, RouterSpeech
+from .duplex_tts import LOCAL_ENGINES, preferences, speech
+from .turn_judge import create_judge
+from .local_voice import voice as local_voice, prefer_short_voice
+from .overlap import OverlapGate
 from .vad_session import RealtimeSession, VADConfig, VADTurnTiming
 from .wakeword import WakeWordDetector
 
@@ -229,7 +233,7 @@ def _build_tts_service(config: RealtimeAppConfig) -> tuple["VoxCpmTtsService | N
     if config.tts_mode == "cloud":
         try:
             if os.getenv("JARVIS_VOICE_PROFILE") == "streaming":
-                if os.getenv("JARVIS_STREAMING_TTS") == "melo":
+                if os.getenv("JARVIS_STREAMING_TTS", "melo") != "qwen" or os.getenv("JARVIS_ALLOW_CLOUD_TTS") != "1":
                     return LocalSpeech(), None
                 return RouterSpeech(), None
             return MimoTtsService(
@@ -313,6 +317,7 @@ class RealtimeRuntime:
         # The HTTP control plane only enqueues into these loop-local websocket
         # queues. It never writes to a socket or touches the audio pipeline.
         self.realtime_connections: dict[str, asyncio.Queue[Any]] = {}
+        self.judge_owner = None
         self.wake_word: WakeWordDetector | None = None
         self.wake_word_error: str | None = None
         if config.wake_word_enabled:
@@ -548,7 +553,7 @@ def create_app(config: RealtimeAppConfig | None = None):
             "binary audio streaming is now supported",
         ]
         if runtime.tts_enabled:
-            notes.append("tts streaming is enabled when the optional VoxCPM stack is available")
+            notes.append("Speech synthesis enabled")
         elif runtime.tts_requested:
             notes.append("tts was requested but the optional VoxCPM stack is unavailable, so the backend is running text-only")
         else:
@@ -574,6 +579,7 @@ def create_app(config: RealtimeAppConfig | None = None):
             "wake_word_error": runtime.wake_word_error,
             "sleeping": runtime.sleeping,
             "tts_requested": runtime.tts_requested,
+            "speech_preferences": preferences() if isinstance(runtime.tts, LocalSpeech) else None,
             "tts_enabled": runtime.tts_enabled,
             "tts_warmed": runtime.tts.is_warmed if runtime.tts is not None else False,
             "tts_error": runtime.tts_error,
@@ -667,6 +673,14 @@ def create_app(config: RealtimeAppConfig | None = None):
             tts_result = await loop.run_in_executor(
                 runtime.tts_executor, runtime.tts.warmup, tts_options, force
             )
+            engine = preferences()[0]
+            if isinstance(runtime.tts, LocalSpeech) and engine in LOCAL_ENGINES:
+                try:
+                    await local_voice.warm(engine)
+                    tts_result["local_voice"] = engine
+                except Exception as error:
+                    logger.warning("Voice warmup failed (%s)", type(error).__name__)
+                    tts_result["local_voice"] = "melo"
         elif runtime.tts_requested and runtime.tts_error:
             tts_result = {
                 "tts_skipped": True,
@@ -707,6 +721,16 @@ def create_app(config: RealtimeAppConfig | None = None):
                 min_silence_ms=config.vad_min_silence_ms,
             ),
         )
+        overlap = vad_session.overlap = OverlapGate(preferences()[2])
+        def ensure_judge():
+            # A text-only connection cannot supply a time-aligned playback
+            # reference. Reserve the CPU controller for a playback client.
+            if (isinstance(runtime.tts, LocalSpeech) and runtime.judge_owner is None
+                    and overlap.mode == "auto" and overlap.judge is None):
+                overlap.judge = create_judge()
+                if overlap.judge is not None:
+                    runtime.judge_owner = overlap
+
         warm_task = None
 
         async def warm_session(sid):
@@ -828,9 +852,42 @@ def create_app(config: RealtimeAppConfig | None = None):
             request_id = str(request_id or f"req-{uuid.uuid4().hex[:8]}").strip()[:128]
             if not request_id:
                 request_id = f"req-{uuid.uuid4().hex[:8]}"
-            segmenter = StreamingTextSegmenter(early_clause=isinstance(runtime.tts, LocalSpeech))
+            segmenter = StreamingTextSegmenter(early_clause=isinstance(runtime.tts, (LocalSpeech, RouterSpeech)))
             tts_queue: asyncio.Queue[str | None] = asyncio.Queue()
-            spoken_segments: set[str] = set()
+            engine, style, overlap.mode = preferences()
+            if not isinstance(runtime.tts, LocalSpeech):
+                engine = "default"
+            live_text = asyncio.Queue() if engine not in ("default", "melo") else None
+            live_stream = speech(engine, style, live_text) if live_text is not None else None
+            first_packet = None
+            first_delta = asyncio.Event()
+            short_local = False
+            if live_stream is not None and engine not in LOCAL_ENGINES:
+                first_packet = asyncio.create_task(anext(live_stream))
+
+            def append_delta(value):
+                nonlocal short_local, first_packet
+                if live_text is None:
+                    return
+                live_text.put_nowait(value)
+                if not first_delta.is_set():
+                    if engine in LOCAL_ENGINES:
+                        # A tiny isolated number or name can cause an autoregressive
+                        # model to repeat or improvise. Route the entire short turn
+                        # to deterministic local synthesis, never switch mid-speech.
+                        if engine == "moss" and prefer_short_voice(full_text):
+                            if value is not None:
+                                return
+                            short_local = True
+                        else:
+                            first_packet = asyncio.create_task(anext(live_stream))
+                    first_delta.set()
+
+            def finish_input():
+                append_delta(None)
+                tts_queue.put_nowait(None)
+            phrase_timer = None
+            text_finished = proactive_text is not None
             request_tts_options = runtime.tts_options_for_request(tts_options or session_tts_options)
             timing = dict(turn_timing or {})
             speech_finished_at = timing.get("speech_finished_at")
@@ -851,19 +908,42 @@ def create_app(config: RealtimeAppConfig | None = None):
                 )
                 runtime.timings.record(timing_payload)
 
+            def queue_phrase(chunk: str, reason: str) -> None:
+                nonlocal phrase_timer
+                if phrase_timer is not None:
+                    phrase_timer.cancel()
+                    phrase_timer = None
+                if not chunk or interrupt_event.is_set():
+                    return
+                if timing.get("tts_first_segment_ready_at") is None:
+                    now = timing["tts_first_segment_ready_at"] = perf_counter()
+                    log_timing(
+                        "tts.first_segment_ready", now, chunk_chars=len(chunk),
+                        llm_request_to_first_segment_ms=_elapsed_ms(timing.get("llm_request_started_at"), now),
+                        llm_first_text_to_first_segment_ms=_elapsed_ms(timing.get("llm_first_text_at"), now),
+                        flushed_at_stream_end=reason == "end", reason=reason,
+                    )
+                tts_queue.put_nowait(chunk)
+
+            def on_phrase_timeout() -> None:
+                nonlocal phrase_timer
+                phrase_timer = None
+                if not interrupt_event.is_set() and not text_finished:
+                    queue_phrase(segmenter.flush_pending(), "timer")
+
             async def run_tts_worker() -> None:
                 if runtime.tts is None:
                     return
                 loop = asyncio.get_running_loop()
+                live = live_stream is not None
+                if live:
+                    await first_delta.wait()
+                    live = not short_local
                 while True:
-                    text = await tts_queue.get()
+                    text = full_text if live else await tts_queue.get()
                     try:
-                        if text is None or interrupt_event.is_set():
+                        if not text or interrupt_event.is_set():
                             return
-                        if text in spoken_segments:
-                            logger.warning("Skipping duplicate TTS segment | request_id=%s text=%r", request_id, text)
-                            continue
-                        spoken_segments.add(text)
                         tts_request_id = f"tts-{uuid.uuid4().hex[:8]}"
                         tts_request_started_at = perf_counter()
                         if timing.get("tts_request_started_at") is None:
@@ -877,12 +957,12 @@ def create_app(config: RealtimeAppConfig | None = None):
                                     timing.get("llm_first_text_at"),
                                     tts_request_started_at,
                                 ),
-                                first_segment_to_tts_request_ms=_elapsed_ms(
+                                first_segment_to_tts_request_ms=None if live else _elapsed_ms(
                                     timing.get("tts_first_segment_ready_at"),
                                     tts_request_started_at,
                                 ),
                             )
-                        sample_rate = await loop.run_in_executor(
+                        sample_rate = 24000 if live else await loop.run_in_executor(
                             runtime.tts_executor, runtime.tts.sample_rate, request_tts_options
                         )
                         await send_json(
@@ -908,18 +988,29 @@ def create_app(config: RealtimeAppConfig | None = None):
                                     audio_start_sent_at,
                                 ),
                             )
-                        audio_stream = runtime.tts.stream_tts(text, options=request_tts_options)
+                        if not live:
+                            audio_stream = runtime.tts.stream_tts(text, options=request_tts_options)
                         chunk_index = 0
                         total_samples = 0
                         captured_chunks: list[np.ndarray] | None = [] if turn_capture.enabled else None
                         while not interrupt_event.is_set():
-                            item = loop.run_in_executor(runtime.tts_executor, _next_stream_item, audio_stream)
+                            if live:
+                                item = first_packet if not chunk_index else asyncio.create_task(anext(live_stream, None))
+                            else:
+                                item = loop.run_in_executor(runtime.tts_executor, _next_stream_item, audio_stream)
                             stopped = asyncio.create_task(interrupt_event.wait())
                             try:
-                                await asyncio.wait((item, stopped), return_when=asyncio.FIRST_COMPLETED)
+                                timeout = (90 if engine == "cosy" else 25 if engine in LOCAL_ENGINES else 5) if live and not chunk_index else None
+                                await asyncio.wait((item, stopped), timeout=timeout, return_when=asyncio.FIRST_COMPLETED)
                                 if interrupt_event.is_set():
                                     break
-                                done, audio = item.result()
+                                if not item.done():
+                                    raise TimeoutError("Speech first audio timeout")
+                                if live:
+                                    audio = item.result()
+                                    done = audio is None
+                                else:
+                                    done, audio = item.result()
                             finally:
                                 stopped.cancel()
                                 item.cancel()
@@ -927,6 +1018,7 @@ def create_app(config: RealtimeAppConfig | None = None):
                             if done or interrupt_event.is_set():
                                 break
                             encoded, num_samples = _encode_pcm_f32(audio)
+                            overlap.add_reference(audio, sample_rate)
                             total_samples += num_samples
                             if captured_chunks is not None:
                                 captured_chunks.append(np.asarray(audio, dtype=np.float32).reshape(-1))
@@ -959,6 +1051,10 @@ def create_app(config: RealtimeAppConfig | None = None):
                                 log_timing(
                                     "turn.first_audio_summary",
                                     chunk_sent_at,
+                                    text_complete_at_first_audio=text_finished,
+                                    speech_provider=engine if live else type(runtime.tts).__name__,
+                                    text_chars_at_first_audio=len(full_text),
+                                    first_audio_segment_chars=len(text),
                                     # vad_tail_ms: user-finished-speech -> VAD speech_end.
                                     vad_tail_ms=timing.get("vad_tail_ms"),
                                     # speech_end_to_turn_start_ms: VAD speech_end -> backend
@@ -992,7 +1088,7 @@ def create_app(config: RealtimeAppConfig | None = None):
                                         timing.get("llm_first_text_at"),
                                         timing.get("tts_first_segment_ready_at"),
                                     ),
-                                    first_segment_to_tts_request_ms=_elapsed_ms(
+                                    first_segment_to_tts_request_ms=None if live else _elapsed_ms(
                                         timing.get("tts_first_segment_ready_at"),
                                         timing.get("tts_request_started_at"),
                                     ),
@@ -1024,7 +1120,7 @@ def create_app(config: RealtimeAppConfig | None = None):
                                 turn_capture.capture_tts_turn,
                                 turn_id or request_id,
                                 full_audio,
-                                text,
+                                full_text if live else text,
                                 request_id=tts_request_id,
                                 sample_rate=sample_rate,
                                 interrupted=interrupt_event.is_set(),
@@ -1041,13 +1137,19 @@ def create_app(config: RealtimeAppConfig | None = None):
                                 "interrupted": interrupt_event.is_set(),
                             }
                         )
+                        if live:
+                            return
                     except Exception as exc:
-                        logger.exception(
-                            "tts generation failed | request_id=%s | turn_id=%s | text=%r",
-                            request_id,
-                            turn_id,
-                            text,
-                        )
+                        logger.warning("Speech failed: %s (%s)", engine, type(exc).__name__)
+                        if live and not timing.get("tts_first_audio_chunk_at") and not interrupt_event.is_set():
+                            # Replay the parallel, segmented queue only if nothing was audible.
+                            await send_json({"type": "assistant.audio.completed", "request_id": tts_request_id,
+                                             "assistant_request_id": request_id, "turn_id": turn_id,
+                                             "chunk_count": 0, "total_samples": 0, "interrupted": False})
+                            await send_json({"type": "speech.fallback", "provider": engine,
+                                             "reason": type(exc).__name__})
+                            live = False
+                            continue
                         await send_json(
                             {
                                 "type": "assistant.audio.error",
@@ -1056,8 +1158,7 @@ def create_app(config: RealtimeAppConfig | None = None):
                                 **_assistant_error_payload(exc, code="tts"),
                             }
                         )
-                    finally:
-                        tts_queue.task_done()
+                        return
 
             tts_task = asyncio.create_task(run_tts_worker())
             assistant_metadata = {
@@ -1068,6 +1169,7 @@ def create_app(config: RealtimeAppConfig | None = None):
             try:
                 if proactive_text is not None:
                     full_text = proactive_text
+                    append_delta(proactive_text)
                     await send_json(
                         {
                             "type": "assistant.delta",
@@ -1082,7 +1184,7 @@ def create_app(config: RealtimeAppConfig | None = None):
                     final_tts_chunk = segmenter.flush()
                     if final_tts_chunk:
                         await tts_queue.put(final_tts_chunk)
-                    await tts_queue.put(None)
+                    finish_input()
                     await tts_task
                     await send_json(
                         {
@@ -1175,24 +1277,18 @@ def create_app(config: RealtimeAppConfig | None = None):
                             text_chars=len(text_delta),
                         )
                     full_text += text_delta
+                    append_delta(text_delta)
                     await send_json({"type": "assistant.delta", "request_id": request_id, "turn_id": turn_id, "text": text_delta})
                     for chunk in segmenter.feed(text_delta):
-                        if timing.get("tts_first_segment_ready_at") is None:
-                            timing["tts_first_segment_ready_at"] = perf_counter()
-                            log_timing(
-                                "tts.first_segment_ready",
-                                timing["tts_first_segment_ready_at"],
-                                chunk_chars=len(chunk),
-                                llm_request_to_first_segment_ms=_elapsed_ms(
-                                    timing.get("llm_request_started_at"),
-                                    timing.get("tts_first_segment_ready_at"),
-                                ),
-                                llm_first_text_to_first_segment_ms=_elapsed_ms(
-                                    timing.get("llm_first_text_at"),
-                                    timing.get("tts_first_segment_ready_at"),
-                                ),
-                            )
-                        await tts_queue.put(chunk)
+                        queue_phrase(chunk, "boundary")
+                    # Keep the read in flight. Cancelling next(stream) on timeout
+                    # can lose a delta or start concurrent reads of the same generator.
+                    if segmenter.early_clause and phrase_timer is None and segmenter.buffer.strip():
+                        phrase_timer = loop.call_later(.18 if segmenter.first else .55, on_phrase_timeout)
+                text_finished = True
+                if phrase_timer is not None:
+                    phrase_timer.cancel()
+                    phrase_timer = None
                 if not full_text.strip() and reasoning_text.strip() and not interrupt_event.is_set():
                     error_payload = _assistant_error_payload(
                         RuntimeError("LLM produced reasoning tokens but no speakable text."),
@@ -1206,7 +1302,7 @@ def create_app(config: RealtimeAppConfig | None = None):
                             **error_payload,
                         }
                     )
-                    await tts_queue.put(None)
+                    finish_input()
                     await tts_task
                     return
                 if not full_text.strip() and not interrupt_event.is_set():
@@ -1222,29 +1318,11 @@ def create_app(config: RealtimeAppConfig | None = None):
                             **error_payload,
                         }
                     )
-                    await tts_queue.put(None)
+                    finish_input()
                     await tts_task
                     return
-                final_tts_chunk = segmenter.flush()
-                if final_tts_chunk:
-                    if timing.get("tts_first_segment_ready_at") is None:
-                        timing["tts_first_segment_ready_at"] = perf_counter()
-                        log_timing(
-                            "tts.first_segment_ready",
-                            timing["tts_first_segment_ready_at"],
-                            chunk_chars=len(final_tts_chunk),
-                            llm_request_to_first_segment_ms=_elapsed_ms(
-                                timing.get("llm_request_started_at"),
-                                timing.get("tts_first_segment_ready_at"),
-                            ),
-                            llm_first_text_to_first_segment_ms=_elapsed_ms(
-                                timing.get("llm_first_text_at"),
-                                timing.get("tts_first_segment_ready_at"),
-                            ),
-                            flushed_at_stream_end=True,
-                        )
-                    await tts_queue.put(final_tts_chunk)
-                await tts_queue.put(None)
+                queue_phrase(segmenter.flush(), "end")
+                finish_input()
                 await tts_task
                 if interrupt_event.is_set():
                     await send_json(
@@ -1337,11 +1415,18 @@ def create_app(config: RealtimeAppConfig | None = None):
                 )
                 await send_json({"type": "assistant.error", "request_id": request_id, "turn_id": turn_id, **error_payload})
             finally:
+                if phrase_timer is not None:
+                    phrase_timer.cancel()
                 if not tts_task.done():
-                    await tts_queue.put(None)
+                    finish_input()
                     tts_task.cancel()
                     with contextlib.suppress(asyncio.CancelledError, Exception):
                         await tts_task
+                if first_packet is not None:
+                    first_packet.cancel()
+                    await asyncio.gather(first_packet, return_exceptions=True)
+                    with contextlib.suppress(Exception):
+                        await live_stream.aclose()
                 if stream is not None:
                     with contextlib.suppress(Exception):
                         runtime.llm.close_stream(stream)
@@ -1486,6 +1571,7 @@ def create_app(config: RealtimeAppConfig | None = None):
                     "tts.configure",
                     "logging.configure",
                     "playback.scheduled",
+                    "playback.state",
                     "audio.chunk",
                     "interrupt",
                     "context.clear",
@@ -1504,7 +1590,10 @@ def create_app(config: RealtimeAppConfig | None = None):
                     if active_task is not None and active_task.done():
                         active_task = None
                     was_speaking = vad_session.speaking
+                    was_ducked = overlap.duck
                     status = push_audio(bytes(message))
+                    if was_ducked != overlap.duck:
+                        await send_json({"type": "playback.duck", "active": overlap.duck})
                     if status in ("sleeping", "wake_word") and recognition:
                         recognition.discard()
                         recognition = None
@@ -1599,6 +1688,12 @@ def create_app(config: RealtimeAppConfig | None = None):
                 if message_type == "socket.closed":
                     break
 
+                if message_type == "playback.state":
+                    if message.get("active") is True:
+                        ensure_judge()
+                    overlap.playback(message.get("active") is True)
+                    continue
+
                 if message_type == "playback.scheduled":
                     delay = message.get("estimated_playback_ms")
                     if isinstance(delay, (float, int)) and 0 <= delay < 300_000:
@@ -1648,6 +1743,8 @@ def create_app(config: RealtimeAppConfig | None = None):
                     continue
 
                 if message_type == "session.start":
+                    if message.get("playback_feedback") is True:
+                        ensure_judge()
                     requested = str(message.get("session_id") or "").strip()
                     if requested:
                         runtime.realtime_connections.pop(session_id, None)
@@ -1720,6 +1817,7 @@ def create_app(config: RealtimeAppConfig | None = None):
                     break
 
                 if message_type == "interrupt":
+                    overlap.discard()
                     interrupt_detected_at = perf_counter()
                     interrupted_request_id = state.active_request_id
                     interrupt_event.set()
@@ -1813,6 +1911,10 @@ def create_app(config: RealtimeAppConfig | None = None):
                 await asyncio.gather(warm_task, return_exceptions=True)
             if recognition:
                 recognition.discard()
+            if overlap.judge:
+                if runtime.judge_owner is overlap:
+                    runtime.judge_owner = None
+                await overlap.judge.close()
             if detector:
                 await detector.close()
             receiver_task.cancel()

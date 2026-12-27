@@ -1,5 +1,5 @@
-const { app, BrowserWindow, Tray, Menu, ipcMain, shell, dialog } = require("electron");
-const { spawn, spawnSync } = require("child_process");
+const { app, BrowserWindow, Tray, Menu, ipcMain, shell, dialog, powerMonitor, screen } = require("electron");
+const { spawn, spawnSync, execFile } = require("child_process");
 const fs = require("fs");
 const path = require("path");
 
@@ -1461,6 +1461,39 @@ function createTray() {
   tray.on("click", showMainWindow);
 }
 
+// Both measurements use desktop DIPs. Only the local character scene can
+// subscribe, and only the latest window-relative point leaves this process.
+let gazeTimer = null;
+function stopGaze() {
+  if (gazeTimer !== null) clearInterval(gazeTimer);
+  gazeTimer = null;
+}
+
+ipcMain.on("character:follow", (event, enabled) => {
+  const win = mainWindow;
+  if (!win || win.isDestroyed() || event.sender !== win.webContents ||
+      !event.sender.getURL().startsWith("file:") || JARVIS_RENDERER !== "react") return;
+  stopGaze();
+  if (enabled !== true) return;
+  let previous = null;
+  gazeTimer = setInterval(() => {
+    if (win.isDestroyed() || win.webContents.isDestroyed()) return stopGaze();
+    if (!win.isVisible() || win.isMinimized()) { previous = null; return; }
+    const cursor = screen.getCursorScreenPoint();
+    const bounds = win.getContentBounds();
+    const zoom = win.webContents.getZoomFactor();
+    const x = (cursor.x - bounds.x) / zoom;
+    const y = (cursor.y - bounds.y) / zoom;
+    const first = previous === null;
+    if (!first && previous.x === x && previous.y === y) return;
+    previous = { x, y };
+    // Within the client area pointermove is faster. The native title bar,
+    // window frame and other displays don't generate that DOM event.
+    if (!first && x >= 0 && x < bounds.width / zoom && y >= 60 && y < bounds.height / zoom) return;
+    win.webContents.send("character:pointer", previous);
+  }, 40);
+});
+
 function createWindow() {
   const jarvisWebUrl = getJarvisWebUrl();
   const reactRenderer = getReactRendererTarget();
@@ -1515,6 +1548,7 @@ function createWindow() {
   });
 
   mainWindow.webContents.on("did-start-loading", () => {
+    stopGaze();
     writeElectronDiagnostic("renderer.did_start_loading");
   });
 
@@ -1567,6 +1601,7 @@ function createWindow() {
   });
 
   mainWindow.on("closed", () => {
+    stopGaze();
     if (rendererRecoveryTimer) {
       clearTimeout(rendererRecoveryTimer);
       rendererRecoveryTimer = null;
@@ -1627,6 +1662,12 @@ app.whenReady().then(() => {
     };
   });
 
+  const speech = require("./speech-settings.cjs").speechSettings(path.resolve(REPO_ROOT, "../jarvis/runtime"))
+  ipcMain.handle("speech:get", () => speech.read())
+  ipcMain.handle("speech:save", (event, values) => {
+    if (event.sender !== mainWindow?.webContents || JARVIS_WEB_URL) throw new Error("请在本地桌面设置中切换")
+    return speech.save(values)
+  })
   ipcMain.handle("backend:get-config", () => {
     const bridgeManaged = Boolean(JARVIS_BRIDGE_URL);
     const llmConfig = bridgeManaged ? null : loadLlmConfig();
@@ -1798,6 +1839,25 @@ app.whenReady().then(() => {
     }
 
     showMainWindow();
+  });
+  ipcMain.handle("jarvis:mesh-status", async (event) => {
+    if (event.sender !== mainWindow?.webContents || JARVIS_WEB_URL ||
+        process.env.JARVIS_MESH_DISABLED === "1") return null;
+    const entry = path.resolve(REPO_ROOT, "../mesh/island.py");
+    if (!fs.existsSync(entry)) return null;
+    return new Promise((resolve) => {
+      const idle = powerMonitor.getSystemIdleState(90);
+      execFile("python", ["-B", entry, "desktop", idle], {
+        timeout: 5500, maxBuffer: 16384, windowsHide: true,
+      }, (error, stdout) => {
+        if (error) return resolve({ offline: true });
+        try { resolve(JSON.parse(stdout)); } catch { resolve({ offline: true }); }
+      });
+    });
+  });
+  ipcMain.handle("jarvis:mesh-open", (event) => {
+    if (event.sender === mainWindow?.webContents && !JARVIS_WEB_URL)
+      return shell.openExternal("https://127.0.0.1:19443/");
   });
   ipcMain.handle("jarvis:list-sessions", () => listJarvisSessions());
   ipcMain.handle("jarvis:create-session", () => createJarvisSession());

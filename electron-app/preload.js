@@ -1,6 +1,15 @@
 const { contextBridge, ipcRenderer } = require("electron");
 
 contextBridge.exposeInMainWorld("desktopWindow", {
+  onPointer: (callback) => {
+    const listener = (_event, point) => callback(point);
+    ipcRenderer.on("character:pointer", listener);
+    ipcRenderer.send("character:follow", true);
+    return () => {
+      ipcRenderer.removeListener("character:pointer", listener);
+      ipcRenderer.send("character:follow", false);
+    };
+  },
   minimize: () => ipcRenderer.invoke("window:minimize"),
   toggleMaximize: () => ipcRenderer.invoke("window:toggle-maximize"),
   close: () => ipcRenderer.invoke("window:close"),
@@ -11,6 +20,8 @@ contextBridge.exposeInMainWorld("desktopApp", {
   hideWindow: () => ipcRenderer.invoke("app:hide-window"),
   getInfo: () => ipcRenderer.invoke("app:get-info"),
   getBackendConfig: () => ipcRenderer.invoke("backend:get-config"),
+  getSpeechSettings: () => ipcRenderer.invoke("speech:get"),
+  saveSpeechSettings: (settings) => ipcRenderer.invoke("speech:save", settings),
   getJarvisSessionId: () => ipcRenderer.invoke("jarvis:get-session-id"),
   setJarvisSessionId: (sessionId) => ipcRenderer.invoke("jarvis:set-session-id", sessionId),
   getResourceStatus: () => ipcRenderer.invoke("assets:get-resource-status"),
@@ -42,6 +53,8 @@ contextBridge.exposeInMainWorld("desktopApp", {
   setAssetsRoot: (assetsRoot) => ipcRenderer.invoke("assets:set-root", assetsRoot),
   clearAssetsRoot: () => ipcRenderer.invoke("assets:clear-root"),
   listJarvisSessions: () => ipcRenderer.invoke("jarvis:list-sessions"),
+  meshStatus: () => ipcRenderer.invoke("jarvis:mesh-status"),
+  meshOpen: () => ipcRenderer.invoke("jarvis:mesh-open"),
   createJarvisSession: () => ipcRenderer.invoke("jarvis:create-session"),
   renameJarvisSession: (sessionId, name) => ipcRenderer.invoke("jarvis:rename-session", sessionId, name),
   rebaseJarvisSession: (sessionId) => ipcRenderer.invoke("jarvis:rebase-session", sessionId)

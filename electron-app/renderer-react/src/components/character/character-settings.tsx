@@ -235,10 +235,14 @@ export function CharacterSettingsPanel({
       <div className="option-group">
         {([["followPointer", "跟随指针"], ["autoTricks", "自动小动作"], ["paused", "暂停动画"]] as const).map(([key, label]) => (
           <label key={key} className="option-row">
-            {label}<Switch checked={settings[key]} onCheckedChange={(value) => update(key, value)} aria-label={label} />
+            {label}<Switch checked={settings[key] && !(key === "followPointer" && locked)}
+              onCheckedChange={(value) => key === "followPointer" && value
+                ? onSettingsChange({ ...settings, followPointer: true, manualHold: false, paused: false })
+                : update(key, value)} aria-label={label} />
           </label>
         ))}
       </div>
+      {locked && <p className="pane-note">指针跟随已暂停。打开跟随后会解除手动姿态和动画暂停。</p>}
       <details className="pane-details" onToggle={(event) => {
         if (event.currentTarget.open) event.currentTarget.scrollIntoView({
           block: "start", behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth",

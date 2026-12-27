@@ -1,8 +1,9 @@
-"""Streaming profile: local bilingual recognition and cloud PCM synthesis."""
+"""Streaming recognition, local bilingual speech and a legacy opt-in cloud adapter."""
 from pathlib import Path
 import asyncio
 import logging
 import os
+import re
 
 import numpy as np
 import requests
@@ -114,12 +115,19 @@ class PendingTranscript:
         if self.pause is not None:
             return None
         partial = None
+        speculative = pause is not None and len(frames) <= 150 and self.restarts < 6
+        if speculative and self.job and not self.job.done() and getattr(self.turn,"final_engine",None) is not None:
+            # SenseVoice decodes the complete waveform on a new stream. It need
+            # not wait behind the last incremental transducer caption. Keep the
+            # still-running worker's stream isolated from fallback decoding.
+            self.discard()
+            self.turn = self.recognizer.turn()
         if self.job:
             if not self.job.done():
                 return None
             partial = self.job.result()
             self.job = None
-        if pause is not None and len(frames) <= 110 and self.restarts < 3:
+        if speculative:
             self.pause = pause
             self.job = asyncio.create_task(asyncio.to_thread(self.turn.finish, frames.copy()))
         elif len(frames) - self.turn.cursor >= 2:
@@ -135,6 +143,22 @@ class PendingTranscript:
             if self.pause is not None:
                 return result
         return await asyncio.to_thread(self.turn.finish, frames)
+
+
+def _melo_input(text):
+    # The bilingual VITS voice tends to drop the initial consonant in
+    # isolation. Supply silent left context, and keep single syllables slow.
+    body = text.rstrip("。.!！?？").strip()
+    if re.fullmatch(r"[0-9]{1,2}", body):
+        digits = "零一二三四五六七八九"
+        n = int(body)
+        if len(body) == 1 or body.startswith("0"):
+            body = "".join(digits[int(c)] for c in body)
+        else:
+            body = (digits[n//10] if n >= 20 else "") + "十" + (digits[n%10] if n%10 else "")
+    if re.fullmatch(r"[一-鿿]{1,4}|[A-Za-z]{1,12}", body):
+        return "……" + body + (text[-1] if text[-1] in "。！!？?" else "。"), .89
+    return text, 1.06
 
 
 class LocalSpeech:
@@ -156,6 +180,7 @@ class LocalSpeech:
         if not config.validate():
             raise RuntimeError("Invalid MeloTTS model. Run setup-streaming.ps1.")
         self.engine = so.OfflineTts(config)
+        self._short_audio = {}
         self.is_warmed = False
 
     def sample_rate(self, _options=None):
@@ -167,7 +192,11 @@ class LocalSpeech:
     def warmup(self, _options=None, force=False):
         cached = self.is_warmed and not force
         if not cached:
-            list(self.stream_tts("你好。"))
+            # Cache acoustics only. Playback always requires a byte-for-byte
+            # match with the complete clause emitted by this turn's model.
+            for clause in (*"0123456789","你好。","我查查。","我看看。","我查一下。","我看一下。","我来查。","我来看看。","我来查一下。","我核实一下。","我来核对。",
+                           "我来查查。","我来处理。","我去看看。","我去查查。","我核对一下。","我来统计。","我来算算。"):
+                list(self.stream_tts(clause))
             self.is_warmed = True
         return {"cached": cached}
 
@@ -175,7 +204,11 @@ class LocalSpeech:
         content = _normalize_for_speech(text.strip())
         if not content:
             return
-        audio = self.engine.generate(content, sid=0, speed=1.06)
+        if content in getattr(self, "_short_audio", {}):
+            yield from (chunk.copy() for chunk in self._short_audio[content])
+            return
+        spoken, speed = _melo_input(content)
+        audio = self.engine.generate(spoken, sid=0, speed=speed)
         samples = np.asarray(audio.samples, dtype=np.float32)
         if samples.size == 0 or not np.isfinite(samples).all():
             raise RuntimeError("MeloTTS returned no usable audio")
@@ -190,8 +223,10 @@ class LocalSpeech:
         if voiced.size:
             samples = samples[max(0, voiced[0] - self.sample_rate() // 60):]
         step = self.sample_rate() // 10
-        for i in range(0, samples.size, step):
-            yield samples[i:i + step]
+        pieces = [samples[i:i+step] for i in range(0, samples.size, step)]
+        if len(content)<=7 and hasattr(self,"_short_audio") and len(self._short_audio)<48:
+            self._short_audio[content]=[chunk.copy() for chunk in pieces]
+        yield from pieces
 
 
 class RouterSpeech:

@@ -55,6 +55,37 @@ test("voice barge-in silences scheduled audio without a second server abort", ()
   emit("vad", { speaking:true, auto_interrupt:true })
   assert.equal(stopped.length, 1)
   assert.equal(store.playbackSources.size, 0)
-  assert.equal(sent.length, before)
+  assert.deepEqual(sent.slice(before), [{ type: "playback.state", active: false }])
   assert.equal(store.getSnapshot().phase, "listening")
+})
+
+test("a brief gap between packets keeps the same playback and interrupt state", async () => {
+  const before = sent.length
+  const sources = []
+  store.currentAssistantId = "speaking-test"
+  store.speechEndAt = performance.now()
+  store.ensurePlayback = async () => {}
+  store.playbackContext = {
+    currentTime: 0,
+    createBuffer: () => ({ copyToChannel() {}, duration: .08 }),
+    createBufferSource() {
+      const source = { start() {}, stop() {}, connect() {} }
+      sources.push(source)
+      return source
+    }
+  }
+  for (let i = 0; i < 2; i++) {
+    await store.playChunk("AAAAAA==", 24000, "stream")
+    sources[i].onended()
+    assert.equal(store.getSnapshot().phase, "speaking")
+  }
+  store.stopPlayback()
+  store.currentAssistantId = null
+  assert.equal(store.playbackGap, null)
+  const events = sent.slice(before)
+  assert.equal(events.filter(msg => msg.type === "playback.scheduled").length, 1)
+  assert.deepEqual(events.filter(msg => msg.type !== "playback.scheduled"), [
+    { type: "playback.state", active: true },
+    { type: "playback.state", active: false }
+  ])
 })

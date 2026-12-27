@@ -1,0 +1,60 @@
+import { useEffect, useRef, useState } from "react"
+import { ArrowUpRight, Cpu, Monitor, Server, Smartphone } from "lucide-react"
+import type { MeshInfo } from "@/lib/realtime-store"
+
+const devices = [
+  ["worker", "电脑", Monitor], ["phone", "手机", Smartphone],
+  ["hub", "X3", Cpu], ["witness", "VPS", Server],
+] as const
+
+export function useMesh(open: boolean, onControl: (kind: "resume" | "stop") => void) {
+  const callback = useRef(onControl)
+  callback.current = onControl
+  const [info, setInfo] = useState<MeshInfo | null>(null)
+  const lastCommand = useRef("")
+  useEffect(() => {
+    const status = window.desktopApp?.meshStatus
+    if (!status) return
+    let stopped = false
+    let timer = 0
+    const refresh = async () => {
+      const next = !document.hidden ? await status().catch(() => null) : null
+      if (stopped) return
+      if (!document.hidden) {
+        setInfo(next)
+        if (next?.command && next.command.id !== lastCommand.current) {
+          lastCommand.current = next.command.id
+          callback.current(next.command.kind)
+        }
+      }
+      timer = window.setTimeout(refresh, next?.environment?.c3 ? 800 : open ? 3500 : 7500)
+    }
+    void refresh()
+    return () => { stopped = true; clearTimeout(timer) }
+  }, [open])
+  return info
+}
+
+export function MeshPanel({ info }: { info: MeshInfo | null }) {
+  const [error, setError] = useState("")
+  const online = info && !info.offline
+  return <div className="mesh-panel">
+    <div className="mesh-grid">{devices.map(([key, label, Icon]) => {
+      const active = online && info.roles.includes(key)
+      return <div key={key} data-online={!!active}>
+        <Icon/><strong>{label}</strong><span><i/>{active ? "在线" : "离线"}</span>
+      </div>
+    })}</div>
+    {online ? <>
+      <p>手机{info.verified ? "已核验" : "未核验"} · 规划器{info.planner ? "在线" : "离线"} · {info.version}</p>
+      {info.environment && <p>X3 {info.environment.soc_c ?? "—"} °C · 可用 {info.environment.free_mb ?? "—"} MiB · C3 {info.environment.c3 ? "在线" : "离线"}</p>}
+      {info.goal && <p>{info.goal} · {info.phase}
+        {!!info.count && <progress aria-label="已核验文件" max={info.count} value={info.checked ?? 0}/>}</p>}
+    </> : <p>暂时无法连接协调端，请检查 X3 和工作台服务。</p>}
+    {window.desktopApp?.meshOpen && <button className="island-link" onClick={() => {
+      setError("")
+      void window.desktopApp?.meshOpen?.().catch(() => setError("控制台未能打开，请检查跨端服务。"))
+    }}>打开跨端控制台 <ArrowUpRight/></button>}
+    {error && <p role="alert">{error}</p>}
+  </div>
+}
