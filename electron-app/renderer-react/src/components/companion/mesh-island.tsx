@@ -51,6 +51,10 @@ export function MeshPanel({ info }: { info: MeshInfo | null }) {
       {info.goal && <p>{info.goal} · {info.phase}
         {!!info.count && <progress aria-label="已核验文件" max={info.count} value={info.checked ?? 0}/>}</p>}
     </> : <p>暂时无法连接协调端，请检查 X3 和工作台服务。</p>}
+    {window.desktopApp?.phoneOpen && <button className="island-link" onClick={() => {
+      setError("")
+      void window.desktopApp?.phoneOpen?.().catch(() => setError("请先运行 jarvis 目录的 start-mobile.cmd。"))
+    }}>设备中心 · 扫码配对手机 <Smartphone/></button>}
     {window.desktopApp?.meshOpen && <button className="island-link" onClick={() => {
       setError("")
       void window.desktopApp?.meshOpen?.().catch(() => setError("控制台未能打开，请检查跨端服务。"))

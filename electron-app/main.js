@@ -1843,7 +1843,8 @@ app.whenReady().then(() => {
   ipcMain.handle("jarvis:mesh-status", async (event) => {
     if (event.sender !== mainWindow?.webContents || JARVIS_WEB_URL ||
         process.env.JARVIS_MESH_DISABLED === "1") return null;
-    const entry = path.resolve(REPO_ROOT, "../mesh/island.py");
+    const bundled = path.resolve(REPO_ROOT, "../jarvis/mesh/island.py");
+    const entry = fs.existsSync(bundled) ? bundled : path.resolve(REPO_ROOT, "../mesh/island.py");
     if (!fs.existsSync(entry)) return null;
     return new Promise((resolve) => {
       const idle = powerMonitor.getSystemIdleState(90);
@@ -1854,6 +1855,17 @@ app.whenReady().then(() => {
         try { resolve(JSON.parse(stdout)); } catch { resolve({ offline: true }); }
       });
     });
+  });
+  ipcMain.handle("jarvis:phone-open", async event => {
+    if (event.sender !== mainWindow?.webContents || JARVIS_WEB_URL || !event.sender.getURL().startsWith("file:")) return;
+    const folder = path.join(process.env.LOCALAPPDATA || app.getPath("userData"), "JarvisMesh");
+    const url = "http://127.0.0.1:19446/";
+    const res = await fetch(url, {signal:AbortSignal.timeout(3500),redirect:"error"});
+    if (!res.ok) throw new Error("Offline");
+    fs.mkdirSync(folder,{recursive:true});
+    fs.writeFileSync(path.join(folder,"current-session.txt"),getJarvisSessionId() || "");
+    void startVoiceServices().catch(() => sendServiceEvent("start.error", {service:"realtime"}));
+    return shell.openExternal(url);
   });
   ipcMain.handle("jarvis:mesh-open", (event) => {
     if (event.sender === mainWindow?.webContents && !JARVIS_WEB_URL)

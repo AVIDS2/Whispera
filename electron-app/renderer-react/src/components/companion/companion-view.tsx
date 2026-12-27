@@ -17,7 +17,8 @@ import { SessionPanel } from "@/components/settings/session-panel"
 import { ChatBubble } from "@/components/chat/chat-bubble"
 import { GrokCharacterHost } from "@/components/character/grok-character-host"
 import { MeshPanel, useMesh } from "./mesh-island"
-import { realtimeStore, type RuntimeState } from "@/lib/realtime-store"
+import { PhonePanel } from "./phone-panel"
+import { mobile, realtimeStore, type RuntimeState } from "@/lib/realtime-store"
 
 type CompanionViewProps = {
   runtime: RuntimeState
@@ -86,10 +87,10 @@ export function CompanionView({ runtime, characterSettings, theme, onThemeChange
   const interruptible = speaking || runtime.phase === "thinking"
   const follow = characterSettings.followPointer && !characterSettings.manualHold && !characterSettings.paused
   const phase = connecting ? "connecting" : sleeping ? "sleeping" : speaking ? "speaking" : thinking ? "thinking" : listening ? "listening" : "idle"
-  const primary = runtime.interrupting ? "正在停止" : connecting ? "正在连接" : speaking ? "正在回应" : thinking ? (runtime.phase === "asr" ? "正在识别" : "正在思考") : sleeping ? "唤醒 Jarvis" : listening ? "正在聆听" : "开始语音对话"
+  const primary = mobile && !isLive ? runtime.mobileLabel??"连接手机" : mobile && !runtime.phoneVoice ? "跨端设备" : runtime.interrupting ? "正在停止" : connecting ? "正在连接" : speaking ? "正在回应" : thinking ? (runtime.phase === "asr" ? "正在识别" : "正在思考") : sleeping ? "唤醒 Jarvis" : listening ? "正在聆听" : "开始语音对话"
   const voiceLabel = interruptible ? "停止回应" : listening ? "进入待机" : primary
   const engine = speech ? engines[speech.engine]?.split(" · ")[0] : null
-  const subtitle = connecting ? "正在准备语音服务" : interruptible ? "轻点停止" : sleeping ? "轻点唤醒" : [engine, speech && modes[speech.mode]].filter(Boolean).join("  ·  ") || "轻点开启麦克风"
+  const subtitle = mobile ? !isLive?"打开设备中心":!runtime.phoneVoice?"手机已配对":listening?"轻点关闭麦克风":interruptible?"轻点停止":"轻点开启麦克风" : connecting ? "正在准备语音服务" : interruptible ? "轻点停止" : sleeping ? "轻点唤醒" : [engine, speech && modes[speech.mode]].filter(Boolean).join("  ·  ") || "轻点开启麦克风"
   const latestText = runtime.messages.at(-1)?.text
 
   function show(next: Panel | null) {
@@ -98,6 +99,7 @@ export function CompanionView({ runtime, characterSettings, theme, onThemeChange
   }
   function toggle(next: Panel) { show(next === panel ? null : next) }
   function openSettings(page: Page) {
+    if(mobile)page="character"
     setLastPage(page)
     setSettings(page)
   }
@@ -148,6 +150,7 @@ export function CompanionView({ runtime, characterSettings, theme, onThemeChange
     try { await fn() } catch { setIssue(message) } finally { setWorking(false) }
   }
   function activate() {
+    if(mobile&&(!isLive||!runtime.phoneVoice)){toggle("devices");return}
     if (interruptible) { realtimeStore.interrupt(); return }
     void act(async () => {
       if (listening) { await realtimeStore.setSleeping(true); return }
@@ -181,9 +184,10 @@ export function CompanionView({ runtime, characterSettings, theme, onThemeChange
     }, "无法保存对话方式。")
   }
 
-  return <div className="companion-shell" data-panel={panel ?? "closed"} data-phase={phase}>
+  return <div className={mobile?"companion-shell handset":"companion-shell"} data-panel={panel ?? "closed"} data-phase={phase}>
     <header className="shell-header app-drag-region">
       <div className="shell-brand"><JarvisLogo/><strong>Jarvis</strong></div>
+      {mobile&&<button className="mesh-indicator" onClick={()=>toggle("devices")}><i data-online={isLive}/>{runtime.mobileLabel??"设备"}<ChevronRight/></button>}
       {mesh && <button className="mesh-indicator app-no-drag" aria-expanded={panel === "devices"} aria-label="跨端设备" title={mesh.notice || "跨端设备"}
         onClick={() => toggle("devices")}><i data-online={!mesh.offline && mesh.online > 0}/>{mesh.offline ? "跨端离线" : mesh.online+"/"+mesh.total+" 在线"}{mesh.notice && <span className="mesh-notice">{mesh.notice}</span>}<ChevronRight/></button>}
       <nav className="shell-tools app-no-drag" aria-label="工作区">
@@ -215,17 +219,17 @@ export function CompanionView({ runtime, characterSettings, theme, onThemeChange
         <div key={lastPanel} className="island-page">
           <div className="island-title">
             <strong>{titles[lastPanel]}</strong>
-            {lastPanel === "chat" && <button onClick={() => openSettings("sessions")} title="历史会话" aria-label="打开历史会话"><History/></button>}
+            {!mobile && lastPanel === "chat" && <button onClick={() => openSettings("sessions")} title="历史会话" aria-label="打开历史会话"><History/></button>}
             {lastPanel === "quick" && <button onClick={() => openSettings("runtime")} title="模型与语音" aria-label="模型与语音"><Settings2/></button>}
             <button onClick={() => show(null)} title="收起" aria-label="收起面板"><X/></button>
           </div>
-          {lastPanel === "devices" && <MeshPanel info={mesh}/>}
+          {lastPanel === "devices" && (mobile?<PhonePanel/>:<MeshPanel info={mesh}/>)}
           {lastPanel === "quick" && <div className="island-quick">
             {speech && <div className="mode-picker" role="group" aria-label="对话方式" data-mode={speech.mode}>
               {Object.entries(modes).map(([key,label]) => <button key={key} disabled={working || connecting} onClick={() => changeMode(key)} aria-pressed={speech.mode === key}>{label}</button>)}
             </div>}
             <VolumeControl />
-            <button className="quick-row" onClick={() => openSettings("runtime")}><Headphones/>声音与麦克风<span>{engine}</span><ChevronRight/></button>
+            <button className="quick-row" onClick={() => openSettings("runtime")}><Headphones/>{mobile?"角色与外观":"声音与麦克风"}<span>{engine}</span><ChevronRight/></button>
             <div className="quick-row"><MousePointer2/>跟随指针<Switch aria-label="跟随指针" checked={follow} onCheckedChange={on => onUpdateCharacterSettings(on ? { followPointer:true, paused:false, manualHold:false } : { followPointer:false })}/></div>
             <div className="quick-tray">
               <button onClick={() => openSettings("character")}><Sparkles/>角色</button>
@@ -260,7 +264,7 @@ export function CompanionView({ runtime, characterSettings, theme, onThemeChange
           <span className="voice-label" aria-live="polite"><strong key={primary}>{primary}</strong><small>{subtitle}</small></span>
           <Wave active={speaking}/>
         </button>
-        <button className="island-round" title="文字对话 · Ctrl + J" aria-label="文字对话" aria-expanded={panel === "chat"} onClick={() => toggle("chat")}><MessageCircle/></button>
+        <button className="island-round" title="文字对话 · Ctrl + J" aria-label="文字对话" aria-expanded={panel === "chat"} onClick={() => toggle(mobile&&(!runtime.phoneVoice||!isLive)?"devices":"chat")}><MessageCircle/></button>
         <button className="island-round" ref={quickButton} title={panel ? "收起" : "快捷控制"} aria-label={panel ? "收起灵动岛" : "快捷控制"} aria-expanded={!!panel}
           onClick={() => show(panel ? null : "quick")}><ChevronUp className="island-chevron"/></button>
       </div>
@@ -269,7 +273,7 @@ export function CompanionView({ runtime, characterSettings, theme, onThemeChange
       <SheetContent side="right" className="companion-pane app-no-drag">
         <SheetHeader className="pane-header"><SheetTitle className="flex items-center gap-2"><Settings2 className="size-4"/>设置</SheetTitle></SheetHeader>
         <Tabs value={settings ?? lastPage} onValueChange={page => openSettings(page as Page)} className="pane-tabs min-h-0 flex-1 gap-0">
-          <TabsList className="pane-nav">{links.map(([key, title, Icon]) => <TabsTrigger key={key} value={key}><Icon/>{title}</TabsTrigger>)}</TabsList>
+          <TabsList className="pane-nav">{links.filter(([key])=>!mobile||key==="character").map(([key, title, Icon]) => <TabsTrigger key={key} value={key}><Icon/>{title}</TabsTrigger>)}</TabsList>
           <TabsContent value="character" className="pane-page">
             <CharacterSettingsPanel settings={characterSettings} onSettingsChange={onUpdateCharacterSettings} onAction={onTriggerCharacterAction}/>
           </TabsContent>

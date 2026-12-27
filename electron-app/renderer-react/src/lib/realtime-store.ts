@@ -38,7 +38,27 @@ export type BackendConfig = {
   assistantName: string
 }
 
+export type PhoneState = {
+  type: string; text?: string; active?:boolean; voice?:boolean; planner:boolean
+  devices: {role:string;name:string;online:boolean}[]
+  environment: {soc_c?:number;free_mb?:number;shared:boolean;c3:boolean;activity:boolean}
+  tasks: {name:string;state:string;witnessed:boolean;result?:unknown}[]
+  notes: {id:string;text:string;revision:number;mine:boolean}[]
+  alerts: {id:string;text:string}[]
+}
+declare global {
+  interface Window {
+    device?: {action:(key:string,arg:string)=>void}
+    receive?: (message:PhoneState)=>void
+  }
+}
+export const mobile = typeof window !== "undefined" && typeof window.device?.action === "function"
+export const native = (key:string,data="") => window.device?.action(key,data)
+export const phoneSend = (type:string,data:object={}) => native("send",JSON.stringify({type,...data}))
 export type RuntimeState = {
+  phone?:PhoneState
+  phoneVoice?:boolean
+  mobileLabel?:string
   appVersion: string
   sessionId: string
   backend: BackendConfig
@@ -84,6 +104,7 @@ export type MeshInfo = {
 }
 type DesktopApp = {
   meshStatus?: () => Promise<MeshInfo | null>
+  phoneOpen?: () => Promise<void>
   meshOpen?: () => Promise<void>
   getInfo?: () => Promise<{ version?: string }>
   getBackendConfig?: () => Promise<Partial<BackendConfig>>
@@ -513,7 +534,38 @@ class RealtimeStore {
     return true
   }
 
+  private phoneEvent = (event: PhoneState) => {
+    const text=event.text ?? ""
+    const idle=this.state.micReady?"listening":"idle"
+    switch(event.type){
+      case "connecting": this.update({mobileLabel:"正在连接",phoneVoice:event.voice,connection:"connecting"});break
+      case "state": this.update({phone:event}); break
+      case "paired": this.update({connection:"live",mobileLabel:"已连接",phoneVoice:event.voice,serviceReady:true,error:""}); native("volume",String(this.state.volume));break
+      case "offline": case "revoked": case "paused":
+        this.currentAssistantId=null
+        this.update({mobileLabel:event.type==="revoked"?"连接手机":event.type==="offline"?"正在重连":"已暂停",phase:"idle",micReady:false,serviceReady:false,connection:"offline",
+          ...(event.type==="revoked"?{messages:[],phone:undefined,phoneVoice:false}:{})});break
+      case "mic": this.update({micReady:event.active,phase:event.active?"listening":"idle",error:""});break
+      case "asr.completed": if(text){this.appendMessage("user",text);this.update({phase:"thinking"})}break
+      case "assistant.started":this.currentAssistantId=null;this.update({phase:"thinking"});break
+      case "assistant.delta":{
+        if(!this.currentAssistantId)this.currentAssistantId=this.appendMessage("assistant","",{streaming:true})
+        const prior=this.state.messages.find(x=>x.id===this.currentAssistantId)?.text??""
+        this.updateMessage(this.currentAssistantId,{text:prior+text})
+        break
+      }
+      case "audio":this.update({phase:"speaking"});break
+      case "assistant.interrupted":case "assistant.completed":case "error":
+        this.updateMessage(this.currentAssistantId,{streaming:false})
+        this.currentAssistantId=null
+        this.update({phase:idle,error:event.type==="error"?(text||"请检查电脑上的语音服务"):""});break
+    }
+  }
   async bootstrap() {
+    if (mobile) {
+      if(window.receive!==this.phoneEvent){window.receive=this.phoneEvent;native("ready")}
+      return
+    }
     if (this.bootstrapPromise) return this.bootstrapPromise
     this.bootstrapPromise = (async () => {
       const desktop = window.desktopApp
@@ -598,6 +650,7 @@ class RealtimeStore {
   }
 
   async muteMicrophone() {
+    if(mobile){if(this.state.micReady)native("mic");return}
     await this.releaseMicrophone()
     this.update({ micReady: false })
   }
@@ -607,6 +660,7 @@ class RealtimeStore {
     const volume = Math.min(1, Math.max(0, value))
     globalThis.localStorage?.setItem(VOLUME_KEY, String(volume))
     this.update({ volume })
+    if(mobile)native("volume",String(volume))
     this.duckPlayback(this.ducked)
   }
 
@@ -654,6 +708,11 @@ class RealtimeStore {
   }
 
   async connect(withMicrophone = true) {
+    if(mobile){
+      if(!this.state.phoneVoice||!this.state.serviceReady)throw Error("pair")
+      if(withMicrophone&&!this.state.micReady)native("mic")
+      return
+    }
     await this.bootstrap()
     if (this.ws?.readyState === WebSocket.OPEN) {
       if (withMicrophone) await this.ensureMicrophone()
@@ -1016,6 +1075,13 @@ class RealtimeStore {
   }
 
   sendText(text: string) {
+    if(mobile){
+      if(!this.state.phoneVoice||!this.state.serviceReady||!text.trim()||text.length>1200)return false
+      this.appendMessage("user",text)
+      this.update({phase:"thinking",error:""})
+      phoneSend("text",{text})
+      return true
+    }
     const normalized = text.trim()
     const responseBusy = this.responseActive
       || this.playbackSources.size > 0
@@ -1043,6 +1109,13 @@ class RealtimeStore {
   }
 
   interrupt(notifyServer = true) {
+    if(mobile){
+      phoneSend("interrupt")
+      this.updateMessage(this.currentAssistantId,{streaming:false})
+      this.currentAssistantId=null
+      this.update({phase:this.state.micReady?"listening":"idle"})
+      return
+    }
     if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return false
     const requestId = this.activeAssistantRequestId
     this.stopPlayback()
@@ -1082,6 +1155,7 @@ class RealtimeStore {
   }
 
   async setSleeping(sleeping: boolean) {
+    if(mobile){if(sleeping)await this.muteMicrophone();return}
     try {
       await window.desktopApp?.setVoiceSleeping?.(sleeping)
       this.update({ sleeping, phase: sleeping ? "sleeping" : "listening", visualState: sleeping ? "sleeping" : "waking", error: "", errorCode: null, errorRecoverable: false })
