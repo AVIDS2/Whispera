@@ -21,7 +21,7 @@ export function PhonePanel(){
       <button onClick={()=>{native("pair",code);setCode("")}}>连接设备</button></details>
     </>:<><button onClick={()=>native("retry")}>重新连接</button><button onClick={()=>native("reset")}>清除本机配对</button><p>清除后请在电脑设备中心撤销旧授权。</p></>}
   </div>
-  const tabs=s.portable?["设备","任务","插件","记忆"]:["设备","任务","记忆"]
+  const tabs=s.portable?["设备","任务","工作台","插件","记忆"]:["设备","任务","记忆"]
   return <div className="phone-page">
     <div className="quick-tray">{tabs.map(x=><button key={x} aria-pressed={x===tab} onClick={()=>setTab(x)}>{x}{x==="任务"&&s.kernel?.jobs.some(j=>j.state==="confirm")?" •":""}</button>)}</div>
     {tab==="设备"&&<>
@@ -32,7 +32,7 @@ export function PhonePanel(){
       <p>ESP32-C3 {e?.c3?"在线":"未连接"}　·　{phoneVoice?"语音已授权":"仅授权任务"}</p></>}
       <button onClick={()=>native("pause")}>暂停后台连接</button>
       <button onClick={()=>confirm?phoneSend("logout"):setConfirm(true)}>{confirm?"确认解除配对":"解除配对"}</button></>}
-    {s.portable&&(tab==="任务"||tab==="插件")&&<TaskCenter phone={s.kernel} page={tab}/>}
+    {s.portable&&(tab==="任务"||tab==="插件"||tab==="工作台")&&<TaskCenter phone={s.kernel} page={tab} onTasks={()=>setTab("任务")}/>}
     {tab==="任务"&&(!s.portable||s.board)&&<details open={!s.portable}><summary>更多 · X3 示例任务</summary>
       <button className="phone-primary" disabled={s.portable&&!s.board} onClick={()=>phoneSend("sample")}>{s.portable&&!s.board?"等待 X3 上线":"提交示例统计"}</button>
       {!s.tasks.length&&<p>由电脑执行，X3 核验，VPS 确认摘要。</p>}

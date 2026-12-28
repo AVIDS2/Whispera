@@ -1,0 +1,31 @@
+.workbench{padding:5px 1px 16px;animation:island-arrive .24s var(--curve);--pad:12px}
+.workbench .wb-head,.workbench label,.workbench [role=status]{display:flex;align-items:center;gap:8px}
+.workbench .wb-head{margin:12px 0 2px;color:var(--tint)}
+.workbench .wb-head strong{font-size:15px;flex:1}
+.companion-shell .workbench p{font-size:12px;line-height:1.55;color:var(--muted);padding:3px 0 8px;margin:0}
+.companion-shell .workbench button{border-radius:16px;color:var(--tint);margin:0;padding:8px;gap:5px;font-size:13px;background:transparent;min-height:34px}
+.companion-shell .workbench button:hover{background:var(--well)}
+.companion-shell .workbench button.wb-action{background:var(--ink);color:var(--glass);padding:7px 12px}
+.workbench form{display:flex;gap:4px;align-items:center;padding:1px 5px;background:var(--well);border-radius:16px}
+.companion-shell .workbench form input{background:none;font-size:14px}
+.wb-file{display:grid;grid-template-columns:22px 1fr auto auto;align-items:center;gap:5px;border-bottom:1px solid var(--line);padding:10px 0 6px;animation:island-arrive .24s var(--curve)}
+.wb-file>svg{color:var(--tint)}
+.wb-file strong{font-weight:500}
+.wb-confirm{grid-column:1/-1;color:#c36647;font-size:12px}
+.companion-shell .workbench .wb-disclose{width:100%;justify-content:flex-start;font-size:14px;color:var(--ink);padding:14px 1px}
+.wb-disclose svg{transition:transform .26s var(--curve);color:var(--tint)}
+.wb-disclose[aria-expanded=true] svg:last-child{transform:rotate(180deg)}
+.wb-disclose small{margin-left:auto;color:var(--muted)}
+.wb-fold{display:grid;grid-template-rows:0fr;opacity:0;transition:grid-template-rows .32s var(--curve),opacity .22s}
+.wb-fold[data-open=true]{grid-template-rows:1fr;opacity:1}
+.wb-fold>div{overflow:hidden;min-height:0}
+.workbench label{margin-bottom:10px}
+.companion-shell .workbench input[type=checkbox]{width:17px;height:17px;accent-color:var(--tint);appearance:auto;padding:0}
+.workbench textarea{display:block;background:var(--well);border-radius:15px;padding:12px 14px;font:inherit;resize:vertical;min-height:78px;width:100%;margin:4px 0 10px;-webkit-app-region:no-drag;user-select:text}
+.workbench [role=status]{color:var(--tint);font-size:13px}
+.workbench [role=status]:not(:empty){padding:8px 0}
+.wb-hits{user-select:text;line-height:1.6}
+.wb-hits b{display:block;color:var(--tint);margin-bottom:6px;font-size:12px}
+.workbench button:disabled{opacity:.45}
+.workbench input[type=time]{margin-bottom:8px}
+@media(prefers-reduced-motion:reduce){.wb-fold{transition:none}}

@@ -2,19 +2,20 @@ import { useCallback, useEffect, useRef, useState } from "react"
 import { Check, ChevronRight, CirclePlay, Clock3, Cpu, Layers3, LoaderCircle, LockKeyhole, Search, Smartphone } from "lucide-react"
 import { native, phoneSend, useRealtimeStore } from "@/lib/realtime-store"
 import "./task-center.css"
+import {Workbench} from "./workbench"
 
 type Plugin={key:string;name:string;sites:string;hint:string;enabled:boolean;locked:boolean;confirm:boolean}
 type Step={site:string;state:string;text:string;attempt:number}
 type Job={name:string;id:string;kind:string;state:string;steps:Step[];arg:string;origin:string;result:string;created:number}
 type Tool={name:string;description:string;active:boolean}
 export type Center={nextWeekly?:number;edge?:boolean;plugins:Plugin[];jobs:Job[];online:string[]}
-export type Reply={device?:string;devices?:string[];kernel?:Center;tools?:Tool[];error?:string}
+export type Reply={project?:string;device?:string;devices?:string[];kernel?:Center;tools?:Tool[];error?:string}
 const states:Record<string,string>={confirm:"待确认",queued:"等待终端",running:"执行中",done:"已完成",partial:"部分完成",failed:"失败",cancelled:"已取消"}
 const sites:Record<string,string>={vps:"VPS",pc:"电脑",phone:"手机",x3:"X3",desktop:"电脑",agent:"智能体",routine:"自动交付"}
 const badges:Record<string,string>={health:"多端体检",inbox:"收件箱",focus:"专注计时",briefing:"今日简报"}
 const names:Record<string,string>={read:"读取文件",write:"写入文件",ls:"浏览目录",find:"查找文件",grep:"搜索内容",edit:"编辑文件",bash:"命令行",powershell:"PowerShell",terminal_task:"随身任务中心",mesh_agent:"跨端协调",screen_action:"屏幕操作",screen_snapshot:"屏幕截图",screen_state:"窗口状态",desktop_tools:"桌面操作",environment_memory:"环境记忆",delegate_task:"委派任务",cancel_task:"取消委派",retry_task:"重试委派",cleanup_task_history:"清理委派历史",show_assistant_expression:"伙伴表情",set_tts_voice:"语音音色",set_assistant_standby:"待机控制",netease_music:"网易云音乐",youtube_media:"视频播放"}
 
-export function TaskCenter({phone,page}:{phone?:Center;page?:"任务"|"插件"}){
+export function TaskCenter({phone,page,onTasks}:{phone?:Center;page?:"任务"|"插件"|"工作台";onTasks?:()=>void}){
   const [tab,setTab]=useState("任务")
   const view=page??tab
   const desktop=!page
@@ -48,7 +49,7 @@ export function TaskCenter({phone,page}:{phone?:Center;page?:"任务"|"插件"})
       if(seq!==generation.current)return
       if(!r||r.error){setError(r?.error??"连接暂不可用，请检查随身服务");return}
       if(op==="tools")setTools(r.tools??[])
-      else setData(r)
+      else setData(old=>JSON.stringify(old)===JSON.stringify(r)?old:r)
       setError("")
     }catch{if(seq===generation.current)setError("请检查桌面语音服务与网关")}
     finally{if(seq===generation.current){lock.current=false;setBusy(false)}}
@@ -59,7 +60,7 @@ export function TaskCenter({phone,page}:{phone?:Center;page?:"任务"|"插件"})
     if(!desktop)return
     const load=()=>void refresh.current(view==="本机"?"tools":"list")
     load()
-    const t=window.setInterval(()=>{if(!document.hidden&&view!=="本机"&&!lock.current)load()},5500)
+    const t=window.setInterval(()=>{if(!document.hidden&&view==="任务"&&!lock.current)load()},5500)
     return ()=>{window.clearInterval(t);generation.current++;lock.current=false}
   },[desktop,device,session,view])
   const center=desktop?data?.kernel:phone
@@ -69,13 +70,16 @@ export function TaskCenter({phone,page}:{phone?:Center;page?:"任务"|"插件"})
   const pending=center?.jobs.filter(j=>j.state==="confirm").length??0
   const matches=(s:string)=>s.toLowerCase().includes(query.toLowerCase().trim())
   return <section className="task-center">
-    {desktop&&<div className="tc-tabs">{["任务","插件","本机"].map(t=><button key={t} aria-pressed={view===t}
+    {desktop&&<div className="tc-tabs">{["任务","工作台","插件","本机"].map(t=><button key={t} aria-pressed={view===t}
       onClick={()=>{setTab(t);setQuery("");setError("")}}>{t}{t==="任务"&&pending?" · "+pending:""}</button>)}</div>}
     {view!=="本机"&&desktop&&!!data?.devices?.length&&<select aria-label="配对设备" value={data.device}
       onChange={e=>{setDevice(e.target.value);setData(undefined);setArg("")}}>
       {data.devices.map(d=><option key={d}>{d}</option>)}</select>}
     {error&&<div role="alert">{error}</div>}
     {!center&&view!=="本机"&&!error&&<div className="tc-note">{busy?"正在连接随身服务…":desktop?"在设备中心配对手机并开启随身模式，即可共享任务。":"请检查 VPS 连接和服务版本。"}</div>}
+    {center&&view==="工作台"&&<Workbench key={data?.device??"phone"} device={data?.device} project={data?.project}
+      canCode={options.some(p=>p.key==="code")} canRead={options.some(p=>p.key==="library")}
+      onTask={()=>{setTab("任务");onTasks?.()}}/>}
     {center&&view==="任务"&&<>
       <div className="tc-line"><Layers3/><strong>跨端任务</strong><span>{center.online.map(s=>sites[s]).join(" · ")} 在线</span></div>
       {options.some(p=>p.key==="weekly")&&<>
@@ -89,7 +93,7 @@ export function TaskCenter({phone,page}:{phone?:Center;page?:"任务"|"插件"})
           {options.map(p=><option key={p.key} value={p.key}>{badges[p.key]??p.name}</option>)}</select>
         <button disabled={busy||!!selected.hint&&!arg.trim()} onClick={()=>{void dispatch("run",{kind:selected.key,arg:selected.hint?arg.trim():""});setArg("")}}><CirclePlay/>{selected.confirm?"创建":"运行"}</button></div>
         {selected.hint&&<input maxLength={180} value={arg} aria-label={selected.hint} placeholder={selected.hint} onChange={e=>setArg(e.target.value)}/>}
-        <div className="tc-note">{selected.key==="health"?"自动汇总已启用的终端，离线项将单独标记":selected.key==="autoweek"?"确认后替换原计划，每周自动写入电脑收件箱，可随时关闭":selected.key==="handoff"?"确认后由 X3 生成周报，电脑上线后收件，最多等待 24 小时":selected.key==="weekly"?"汇总最近 7 天的进展、阻碍、计划、资料和开销":selected.confirm?"请核对任务卡，确认后执行":"在 "+selected.sites.split(" ").map(s=>sites[s]).join("、")+" 执行"}</div>
+        <div className="tc-note">{selected.key==="health"?"自动汇总已启用的终端，离线项将单独标记":selected.key==="autoweek"?"确认后替换原计划，每周自动写入电脑收件箱，可随时关闭":selected.key==="handoff"?"确认后由 X3 生成周报，电脑上线后收件，最多等待 24 小时":selected.key==="code"?"确认后会将所选源码发送至桌面模型，改动只进独立分支":selected.key==="weekly"?"汇总最近 7 天的进展、阻碍、计划、资料和开销":selected.confirm?"请核对任务卡，确认后执行":"在 "+selected.sites.split(" ").map(s=>sites[s]).join("、")+" 执行"}</div>
       </div>}
       {!center.jobs.length&&<div className="tc-empty"><Clock3/>还没有任务</div>}
       {center.jobs.map(j=><article key={j.id} data-state={j.state}>

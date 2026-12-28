@@ -22,7 +22,7 @@ export function useMesh(open: boolean, onControl: (kind: "resume" | "stop") => v
       const next = !document.hidden ? await status().catch(() => null) : null
       if (stopped) return
       if (!document.hidden) {
-        setInfo(next)
+        setInfo(old=>JSON.stringify(old)===JSON.stringify(next)?old:next)
         if (next?.command && next.command.id !== lastCommand.current) {
           lastCommand.current = next.command.id
           callback.current(next.command.kind)

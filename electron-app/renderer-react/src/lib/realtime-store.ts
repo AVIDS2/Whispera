@@ -283,9 +283,19 @@ class RealtimeStore {
 
   getServerSnapshot = () => initialState
 
+  private paint=0
+  private phoneSignature=""
   private update(patch: Partial<RuntimeState>) {
+    const fields=Object.keys(patch) as (keyof RuntimeState)[]
+    if(fields.every(key=>Object.is(this.state[key],patch[key])))return
     this.state = { ...this.state, ...patch }
-    for (const listener of this.listeners) listener()
+    const flush=()=>{this.paint=0;for(const listener of this.listeners)listener()}
+    if(!document.hidden&&fields.every(k=>k==="messages"||k==="phone")){
+      if(!this.paint)this.paint=requestAnimationFrame(flush)
+    }else{
+      if(this.paint)cancelAnimationFrame(this.paint)
+      flush()
+    }
   }
 
   private appendMessage(role: MessageRole, text: string, options: Pick<ConversationMessage, "streaming" | "error"> = {}) {
@@ -544,10 +554,16 @@ class RealtimeStore {
     switch(event.type){
       case "connecting": this.update({mobileLabel:"正在连接",phoneVoice:event.voice,connection:"connecting"});break
       case "model.result": window.dispatchEvent(new CustomEvent("model.result",{detail:event}));break
-      case "state": this.update({phone:event}); break
+      case "drive.reply":window.dispatchEvent(new CustomEvent("drive.reply",{detail:event}));break
+      case "state":{
+        const signature=JSON.stringify(event)
+        if(signature!==this.phoneSignature){this.phoneSignature=signature;this.update({phone:event})}
+        break
+      }
       case "paired": this.update({connection:"live",mobileLabel:event.portable&&!event.desktop?"随身在线":"已连接",phoneVoice:event.voice,serviceReady:true,...(!this.state.serviceReady?{error:""}:{})}); native("volume",String(this.state.volume));break
       case "offline": case "revoked": case "paused":
         this.currentAssistantId=null
+        this.phoneSignature=""
         this.update({mobileLabel:event.type==="revoked"?"连接手机":event.type==="offline"?"正在重连":"已暂停",phase:"idle",phonePreparing:"",micReady:false,serviceReady:false,connection:"offline",
           ...(event.type==="revoked"?{messages:[],phone:undefined,phoneVoice:false}:{})});break
       case "asr.discard":
@@ -690,6 +706,53 @@ class RealtimeStore {
     this.duckPlayback(this.ducked)
   }
 
+  private heldAudio: {frames:ArrayBuffer[];size:number;released:boolean;cancelled:boolean}|null=null
+  private holdStarting=false
+  async beginHold(){
+    if(mobile){native("ptt","start");return}
+    if(this.holdStarting||this.heldAudio)return
+    const hold={frames:[] as ArrayBuffer[],size:0,released:false,cancelled:false}
+    this.heldAudio=hold
+    this.holdStarting=true
+    try{
+      const mic=this.ensureMicrophone().then(async()=>{
+        if(hold.released)await this.muteMicrophone()
+      })
+      const setup=await Promise.allSettled([this.connect(false),mic])
+      if(setup.some(item=>item.status==='rejected'))throw new Error('voice setup')
+      if(this.state.sleeping)await this.setSleeping(false)
+      if(hold.released)await this.flushHold(hold)
+    }catch{
+      this.heldAudio=null
+      await this.muteMicrophone()
+      this.update({error:"请检查麦克风权限和语音服务"})
+    }finally{this.holdStarting=false}
+  }
+  async endHold(cancel=false){
+    if(mobile){native("ptt",cancel?"cancel":"release");return}
+    const hold=this.heldAudio
+    if(!hold)return
+    hold.released=true;hold.cancelled=cancel
+    if(!this.holdStarting)await this.flushHold(hold)
+    else if(this.micProcessor)await this.muteMicrophone()
+  }
+  private async flushHold(hold:{frames:ArrayBuffer[];size:number;released:boolean;cancelled:boolean}){
+    if(this.heldAudio!==hold)return
+    await this.muteMicrophone()
+    this.heldAudio=null
+    if(hold.cancelled)return
+    if(hold.size<6400||hold.size>640000){this.update({error:"请按住 0.2 至 20 秒后松开"});return}
+    if(this.ws?.readyState!==WebSocket.OPEN){this.update({error:"语音服务已断开"});return}
+    const pcm=hold.frames.map(f=>{
+      const bytes=new Uint8Array(f)
+      let s=""
+      for(let i=0;i<bytes.length;i+=8192)s+=String.fromCharCode(...bytes.subarray(i,i+8192))
+      return s
+    }).join("")
+    this.ws.send(JSON.stringify({type:"audio.hold",pcm:btoa(pcm)}))
+    this.update({phase:"asr"})
+  }
+
   private async ensureMicrophone() {
     if (this.micStream && this.micContext && this.micProcessor && this.micSource) return
     const stream = await this.openInput(this.state.microphoneId).catch(async error => {
@@ -704,7 +767,13 @@ class RealtimeStore {
     const source = context.createMediaStreamSource(stream)
     let processor: AudioWorkletNode | ScriptProcessorNode
     const send = (buffer: ArrayBuffer) => {
-      if (this.micContext === context && this.ws?.readyState === WebSocket.OPEN) this.ws.send(buffer)
+      if(this.micContext!==context)return
+      if(this.heldAudio){
+        const hold=this.heldAudio
+        if(!hold.released&&hold.size<=640000){hold.frames.push(buffer.slice(0));hold.size+=buffer.byteLength}
+        return
+      }
+      if(this.ws?.readyState===WebSocket.OPEN)this.ws.send(buffer)
     }
     try {
       if (context.sampleRate !== SAMPLE_RATE) throw new Error("resampling required")

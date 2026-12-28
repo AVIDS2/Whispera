@@ -1871,10 +1871,32 @@ app.whenReady().then(() => {
       if(!res.ok)return {error:res.status===409?"请等待本轮对话结束":"工具列表暂不可用"};
       return await res.json();
     }
-    if(!["list","run","toggle","approve","cancel","retry"].includes(input?.op))return null;
+    if(!["list","run","toggle","approve","cancel","retry","drive","bind"].includes(input?.op))return null;
+    const nativeWindow=mainWindow;
+    input={...input,file:null,tests:"syntax"};
+    if(input.op==="bind"&&!input.remove){
+      const pick=await dialog.showOpenDialog(nativeWindow,{title:"授权一个 Git 项目",properties:["openDirectory"]});
+      if(pick.canceled)return {cancelled:true};
+      const choose=await dialog.showMessageBox(nativeWindow,{type:"warning",title:"编程代理授权",
+        message:"允许此配对设备在独立分支修改 "+path.basename(pick.filePaths[0])+"？",
+        detail:"选中的源码和必要的测试报错会发给桌面模型。建议仅做静态检查。信任项目测试将允许自动执行修改后的代码，可访问当前 Windows 用户的文件，请仅对完全可信的项目和设备启用。",
+        buttons:["仅静态检查","信任 Python 测试","信任 Node 测试","取消"],defaultId:0,cancelId:3});
+      if(choose.response===3)return {cancelled:true};
+      input.file=pick.filePaths[0];input.tests=["syntax","python","node"][choose.response];
+    }
+    if(input.op==="drive"&&input.action==="upload"){
+      const r=await dialog.showOpenDialog(nativeWindow,{title:"添加文件至私人资料库",properties:["openFile"]});
+      if(r.canceled)return {cancelled:true};
+      input.file=r.filePaths[0];
+    }
+    if(input.op==="drive"&&input.action==="download"){
+      const r=await dialog.showSaveDialog(nativeWindow,{title:"另存为新文件",defaultPath:path.basename(input.name||"文档")});
+      if(r.canceled)return {cancelled:true};
+      input.file=r.filePath;
+    }
     const entry=path.resolve(REPO_ROOT,"../jarvis/mesh/terminal.py");
     return new Promise(resolve=>{
-      const proc=execFile("python",["-B","-X","utf8",entry],{windowsHide:true,timeout:15000,maxBuffer:196608},
+      const proc=execFile("python",["-B","-X","utf8",entry],{windowsHide:true,timeout:input.op==="drive"?100000:15000,maxBuffer:262144},
         (err,stdout)=>{if(!err)try{return resolve(JSON.parse(stdout))}catch{}resolve(null)});
       proc.stdin.on("error",()=>{});
       proc.stdin.end(JSON.stringify(input));

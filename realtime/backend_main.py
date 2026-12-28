@@ -1685,6 +1685,31 @@ def create_app(config: RealtimeAppConfig | None = None):
 
                 message_type = str(message.get("type") or "").strip()
 
+                if message_type == "audio.hold":
+                    try:
+                        encoded = message.get("pcm", "")
+                        if not isinstance(encoded, str) or len(encoded) > 860000:
+                            raise ValueError()
+                        raw = base64.b64decode(encoded, validate=True)
+                        if len(raw) % 2 or not 6400 <= len(raw) <= 640000:
+                            raise ValueError()
+                    except (ValueError, TypeError):
+                        await send_json({"type":"error","message":"按住说话需在 0.2 到 20 秒内"})
+                        continue
+                    if active_task and not active_task.done():
+                        await send_json({"type":"error","message":"请等待上一轮停止"})
+                        continue
+                    samples = _decode_pcm16(raw)
+                    if not np.any(np.abs(samples) > 0.004):
+                        await send_json({"type":"asr.ignored"})
+                        continue
+                    interrupt_event.clear()
+                    vad_session.interrupt = False
+                    pending = PendingTranscript(runtime.asr) if isinstance(runtime.asr, StreamingRecognizer) else None
+                    active_task = track_active_task(asyncio.create_task(
+                        run_audio_turn(samples, recognition_turn=pending, tts_options=session_tts_options)))
+                    continue
+
                 if message_type == "socket.closed":
                     break
 

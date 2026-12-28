@@ -68,6 +68,12 @@ function Wave({ active }: { active: boolean }) {
 export function CompanionView({ runtime, characterSettings, theme, onThemeChange, onUpdateCharacterSettings, onTriggerCharacterAction }: CompanionViewProps) {
   const [panel, setPanel] = useState<Panel | null>(null)
   const [lastPanel, setLastPanel] = useState<Panel>("quick")
+  const [holdMode,setHoldMode]=useState(()=>localStorage.getItem("jarvis.ptt")==="1")
+  const [holding,setHolding]=useState(false)
+  const [abandon,setAbandon]=useState(false)
+  const [mounted,setMounted]=useState(false)
+  const pressed=useRef(false)
+  const timeout=useRef(0)
   const [settings, setSettings] = useState<Page | null>(null)
   const [lastPage, setLastPage] = useState<Page>("character")
   const [input, setInput] = useState("")
@@ -88,14 +94,49 @@ export function CompanionView({ runtime, characterSettings, theme, onThemeChange
   const interruptible = speaking || runtime.phase === "thinking"
   const follow = characterSettings.followPointer && !characterSettings.manualHold && !characterSettings.paused
   const phase = connecting ? "connecting" : sleeping ? "sleeping" : speaking ? "speaking" : thinking ? "thinking" : listening ? "listening" : "idle"
-  const primary = runtime.phonePreparing ? "正在准备语音" : mobile && !isLive ? runtime.mobileLabel??"连接手机" : mobile && !runtime.phoneVoice ? "跨端设备" : runtime.interrupting ? "正在停止" : connecting ? "正在连接" : speaking ? "正在回应" : thinking ? (runtime.phase === "asr" ? "正在识别" : "正在思考") : sleeping ? "唤醒 Jarvis" : listening ? "正在聆听" : "开始语音对话"
-  const voiceLabel = interruptible ? "停止回应" : listening ? "进入待机" : primary
+  const push=holdMode&&(!mobile||!!(runtime.phone?.portable&&runtime.phoneVoice&&isLive))
+  useEffect(()=>{
+    if(mobile&&push)native("ptt","warm")
+  },[push])
+  function chooseMode(value:boolean){
+    if(pressed.current)finishHold(true)
+    if(!value&&mobile)native("ptt","cancel")
+    else if(runtime.micReady)void realtimeStore.muteMicrophone()
+    localStorage.setItem("jarvis.ptt",value?"1":"0")
+    setHoldMode(value)
+  }
+  function startHold(){
+    if(pressed.current||!push)return
+    if(interruptible)realtimeStore.interrupt()
+    pressed.current=true;setHolding(true);setAbandon(false)
+    void realtimeStore.beginHold()
+    timeout.current=window.setTimeout(()=>finishHold(true),20000)
+  }
+  function finishHold(cancel:boolean){
+    if(!pressed.current)return
+    pressed.current=false;window.clearTimeout(timeout.current)
+    setHolding(false);setAbandon(false)
+    void realtimeStore.endHold(cancel)
+  }
+  useEffect(()=>{
+    const cancel=()=>finishHold(true)
+    window.addEventListener("blur",cancel)
+    document.addEventListener("visibilitychange",cancel)
+    return ()=>{cancel();window.removeEventListener("blur",cancel);document.removeEventListener("visibilitychange",cancel)}
+  },[])
+  useEffect(()=>{
+    if(panel)return
+    const id=window.setTimeout(()=>setMounted(false),240)
+    return ()=>window.clearTimeout(id)
+  },[panel])
+  const primary = holding ? abandon?"松开取消":"松开发送" : push&&!busy&&!runtime.phonePreparing?"按住说话":runtime.phonePreparing ? "正在准备语音" : mobile && !isLive ? runtime.mobileLabel??"连接手机" : mobile && !runtime.phoneVoice ? "跨端设备" : runtime.interrupting ? "正在停止" : connecting ? "正在连接" : speaking ? "正在回应" : thinking ? (runtime.phase === "asr" ? "正在识别" : "正在思考") : sleeping ? "唤醒 Jarvis" : listening ? "正在聆听" : "开始语音对话"
+  const voiceLabel = push?primary:interruptible ? "停止回应" : listening ? "进入待机" : primary
   const engine = speech ? engines[speech.engine]?.split(" · ")[0] : null
-  const subtitle = mobile ? !isLive?"打开设备中心":!runtime.phoneVoice?"手机已配对":runtime.phonePreparing?runtime.phonePreparing:interruptible?"开口打断 · 轻点停止":listening?"轻点关闭麦克风":runtime.phone?.portable&&!runtime.phone.pcSpeech?"随身模式 · 连续对话":"轻点开启麦克风" : connecting ? "正在准备语音服务" : interruptible ? "轻点停止" : sleeping ? "轻点唤醒" : [engine, speech && modes[speech.mode]].filter(Boolean).join("  ·  ") || "轻点开启麦克风"
+  const subtitle = push?(holding?"滑出按钮取消 · 最长 20 秒":interruptible?"按住打断并说话":"松开发送 · 滑出取消"):mobile ? !isLive?"打开设备中心":!runtime.phoneVoice?"手机已配对":runtime.phonePreparing?runtime.phonePreparing:interruptible?"开口打断 · 轻点停止":listening?"轻点关闭麦克风":runtime.phone?.portable&&!runtime.phone.pcSpeech?"随身模式 · 连续对话":"轻点开启麦克风" : connecting ? "正在准备语音服务" : interruptible ? "轻点停止" : sleeping ? "轻点唤醒" : [engine, speech && modes[speech.mode]].filter(Boolean).join("  ·  ") || "轻点开启麦克风"
   const latestText = runtime.messages.at(-1)?.text
 
   function show(next: Panel | null) {
-    if (next) setLastPanel(next)
+    if (next) {setMounted(true);setLastPanel(next)}
     setPanel(next)
   }
   function toggle(next: Panel) { show(next === panel ? null : next) }
@@ -225,11 +266,16 @@ export function CompanionView({ runtime, characterSettings, theme, onThemeChange
             {lastPanel === "quick" && <button onClick={() => openSettings("runtime")} title="模型与语音" aria-label="模型与语音"><Settings2/></button>}
             <button onClick={() => show(null)} title="收起" aria-label="收起面板"><X/></button>
           </div>
-          {lastPanel === "devices" && (mobile?<PhonePanel/>:<MeshPanel info={mesh}/>)}
-          {lastPanel === "quick" && <div className="island-quick">
+          {mounted && lastPanel === "devices" && (mobile?<PhonePanel/>:<MeshPanel info={mesh}/>)}
+          {mounted && lastPanel === "quick" && <div className="island-quick">
             {speech && <div className="mode-picker" role="group" aria-label="对话方式" data-mode={speech.mode}>
               {Object.entries(modes).map(([key,label]) => <button key={key} disabled={working || connecting} onClick={() => changeMode(key)} aria-pressed={speech.mode === key}>{label}</button>)}
             </div>}
+            <div className="hold-picker" role="group" aria-label="录音方式">
+              <button aria-pressed={!holdMode} onClick={()=>chooseMode(false)}>连续对话</button>
+              <button aria-pressed={holdMode} onClick={()=>chooseMode(true)}>按住说话</button>
+            </div>
+            {holdMode&&mobile&&<small>{push?"按住使用手机本地识别":"需要随身模式与对话授权"}</small>}
             <VolumeControl />
             <button className="quick-row" onClick={() => openSettings("runtime")}><Headphones/>{mobile?"模型与语音":"声音与麦克风"}<span>{engine}</span><ChevronRight/></button>
             <div className="quick-row"><MousePointer2/>跟随指针<Switch aria-label="跟随指针" checked={follow} onCheckedChange={on => onUpdateCharacterSettings(on ? { followPointer:true, paused:false, manualHold:false } : { followPointer:false })}/></div>
@@ -242,7 +288,7 @@ export function CompanionView({ runtime, characterSettings, theme, onThemeChange
               }, "麦克风关闭失败。")}><MicOff/>{runtime.micReady ? "关麦" : "已关麦"}</button>
             </div>
           </div>}
-          {lastPanel === "chat" && <>
+          {mounted && lastPanel === "chat" && <>
             <div className="conversation-flow" ref={scroll} onScroll={({currentTarget: el}) => {
               sticky.current = el.scrollHeight - el.scrollTop - el.clientHeight < 45
             }}>
@@ -260,8 +306,16 @@ export function CompanionView({ runtime, characterSettings, theme, onThemeChange
       </section>
 
       <div className="island-bar">
-        <button className="voice-main" disabled={connecting || runtime.interrupting || (!interruptible && working)}
-          onClick={activate} aria-label={voiceLabel} title={voiceLabel}>
+        <button className="voice-main" data-hold={push} data-pressed={holding} data-cancel={abandon}
+          disabled={!push&&(connecting || runtime.interrupting || (!interruptible && working))}
+          onPointerDown={e=>{if(push&&e.button===0&&e.isPrimary){e.currentTarget.setPointerCapture(e.pointerId);startHold()}}}
+          onPointerMove={e=>{if(pressed.current&&e.isPrimary){const b=e.currentTarget.getBoundingClientRect();setAbandon(e.clientX<b.left||e.clientX>b.right||e.clientY<b.top||e.clientY>b.bottom)}}}
+          onPointerUp={e=>{if(e.isPrimary&&pressed.current){const b=e.currentTarget.getBoundingClientRect();finishHold(e.clientX<b.left||e.clientX>b.right||e.clientY<b.top||e.clientY>b.bottom)}}}
+          onPointerCancel={()=>finishHold(true)} onLostPointerCapture={()=>finishHold(true)}
+          onContextMenu={e=>{if(push)e.preventDefault()}}
+          onKeyDown={e=>{if(push&&[" ","Enter"].includes(e.key)){e.preventDefault();if(!e.repeat)startHold()}if(e.key==="Escape")finishHold(true)}}
+          onKeyUp={e=>{if(push&&[" ","Enter"].includes(e.key)){e.preventDefault();finishHold(false)}}}
+          onClick={push?undefined:activate} aria-label={voiceLabel} title={voiceLabel}>
           <span className="voice-core">{connecting ? <LoaderCircle className="spin-icon"/> : interruptible ? <Square fill="currentColor"/> : sleeping ? <Moon/> : <Mic/>}</span>
           <span className="voice-label" aria-live="polite"><strong key={primary}>{primary}</strong><small>{subtitle}</small></span>
           <Wave active={speaking}/>
