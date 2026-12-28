@@ -1,3 +1,4 @@
+import { TaskCenter } from "./task-center"
 import { useEffect, useRef, useState } from "react"
 import { ArrowUpRight, Cpu, Monitor, Server, Smartphone } from "lucide-react"
 import type { MeshInfo } from "@/lib/realtime-store"
@@ -45,6 +46,7 @@ export function MeshPanel({ info }: { info: MeshInfo | null }) {
         <Icon/><strong>{label}</strong><span><i/>{active ? "在线" : "离线"}</span>
       </div>
     })}</div>
+    <TaskCenter/>
     {online ? <>
       <p>手机{info.verified ? "已核验" : "未核验"} · 规划器{info.planner ? "在线" : "离线"} · {info.version}</p>
       {info.environment && <p>X3 {info.environment.soc_c ?? "—"} °C · 可用 {info.environment.free_mb ?? "—"} MiB · C3 {info.environment.c3 ? "在线" : "离线"}</p>}

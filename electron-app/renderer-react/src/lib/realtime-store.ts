@@ -39,6 +39,7 @@ export type BackendConfig = {
 }
 
 export type PhoneState = {
+  kernel?:import("@/components/companion/task-center").Center
   pcSpeech?:boolean;portable?:boolean;cloud?:boolean;desktop?:boolean;desktopVoice?:boolean;board?:boolean
   type: string; text?: string; active?:boolean; voice?:boolean; planner:boolean
   devices: {role:string;name:string;online:boolean}[]
@@ -105,6 +106,7 @@ export type MeshInfo = {
   checked?: number
 }
 type DesktopApp = {
+  kernel?: (request:Record<string,unknown>) => Promise<import("@/components/companion/task-center").Reply|null>
   meshStatus?: () => Promise<MeshInfo | null>
   phoneOpen?: () => Promise<void>
   meshOpen?: () => Promise<void>

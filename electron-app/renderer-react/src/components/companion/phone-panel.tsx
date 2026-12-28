@@ -1,3 +1,4 @@
+import {TaskCenter} from "./task-center"
 import {useState} from "react"
 import {QrCode} from "lucide-react"
 import {native,phoneSend,useRealtimeStore} from "@/lib/realtime-store"
@@ -20,9 +21,9 @@ export function PhonePanel(){
       <button onClick={()=>{native("pair",code);setCode("")}}>连接设备</button></details>
     </>:<><button onClick={()=>native("retry")}>重新连接</button><button onClick={()=>native("reset")}>清除本机配对</button><p>清除后请在电脑设备中心撤销旧授权。</p></>}
   </div>
-  const tabs=["设备","任务","记忆"]
+  const tabs=s.portable?["设备","任务","插件","记忆"]:["设备","任务","记忆"]
   return <div className="phone-page">
-    <div className="quick-tray">{tabs.map(x=><button key={x} aria-pressed={x===tab} onClick={()=>setTab(x)}>{x}</button>)}</div>
+    <div className="quick-tray">{tabs.map(x=><button key={x} aria-pressed={x===tab} onClick={()=>setTab(x)}>{x}{x==="任务"&&s.kernel?.jobs.some(j=>j.state==="confirm")?" •":""}</button>)}</div>
     {tab==="设备"&&<>
       <div className="mesh-grid">{s.devices.map((d,i)=><div key={i} data-online={d.online}><strong>{d.name}</strong><span><i/>{d.online?"在线":"离线"}</span></div>)}</div>
       {s.portable&&<p>{s.cloud?"随身服务 · VPS":"随身服务正在连接"}<br/>{s.pcSpeech?"电脑实时语音 · 桌面工具":"手机实时语音 · 本地识别与朗读"}</p>}
@@ -31,11 +32,12 @@ export function PhonePanel(){
       <p>ESP32-C3 {e?.c3?"在线":"未连接"}　·　{phoneVoice?"语音已授权":"仅授权任务"}</p></>}
       <button onClick={()=>native("pause")}>暂停后台连接</button>
       <button onClick={()=>confirm?phoneSend("logout"):setConfirm(true)}>{confirm?"确认解除配对":"解除配对"}</button></>}
-    {tab==="任务"&&<>
+    {s.portable&&(tab==="任务"||tab==="插件")&&<TaskCenter phone={s.kernel} page={tab}/>}
+    {tab==="任务"&&(!s.portable||s.board)&&<details open={!s.portable}><summary>更多 · X3 示例任务</summary>
       <button className="phone-primary" disabled={s.portable&&!s.board} onClick={()=>phoneSend("sample")}>{s.portable&&!s.board?"等待 X3 上线":"提交示例统计"}</button>
       {!s.tasks.length&&<p>由电脑执行，X3 核验，VPS 确认摘要。</p>}
       {s.tasks.map((t,i)=><details key={i}><summary>{t.name} · {t.witnessed?"已回执":t.state==="done"?"已核验":"处理中"}</summary>
-        <pre>{JSON.stringify(t.result,null,2)}</pre></details>)}</>}
+        <pre>{JSON.stringify(t.result,null,2)}</pre></details>)}</details>}
     {tab==="记忆"&&(e?.shared?<><input value={note} maxLength={240} placeholder={s.portable?"添加随身记忆":"添加一条共享记忆"} onChange={x=>{setNote(x.target.value);setSent(false)}}/>
       {[0,1].map(m=><button key={m} disabled={sent||!note.trim()} onClick={()=>{phoneSend("save",{text:note.trim(),minutes:m});setSent(true);setTimeout(()=>setSent(false),2000)}}>{m?"1 分钟后提醒":"保存"}</button>)}
       {s.alerts.map(x=><p key={x.id}>{x.text}<button onClick={()=>phoneSend("ack",{id:x.id})}>确认</button></p>)}

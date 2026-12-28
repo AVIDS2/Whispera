@@ -1857,6 +1857,29 @@ app.whenReady().then(() => {
       proc.stdin.end(JSON.stringify({scope:"desktop",id:"desktop",m:input})+"\n");
     });
   });
+  ipcMain.handle("jarvis:kernel", async (event, input) => {
+    if (event.sender !== mainWindow?.webContents || event.senderFrame !== mainWindow.webContents.mainFrame ||
+        JARVIS_WEB_URL || !event.sender.getURL().startsWith("file:")) return null;
+    if(input?.op==="tools"){
+      const id=getJarvisSessionId();
+      if(!id)return {error:"请先打开桌面对话"};
+      const base="http://127.0.0.1:"+Number(process.env.JARVIS_PORT||3030);
+      const options={signal:AbortSignal.timeout(6500)};
+      if(input.switchTool)Object.assign(options,{method:"POST",headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({switchTool:input.switchTool,enabled:input.enabled})});
+      const res=await fetch(base+"/v1/sessions/"+encodeURIComponent(id)+"/tools",options);
+      if(!res.ok)return {error:res.status===409?"请等待本轮对话结束":"工具列表暂不可用"};
+      return await res.json();
+    }
+    if(!["list","run","toggle","approve","cancel","retry"].includes(input?.op))return null;
+    const entry=path.resolve(REPO_ROOT,"../jarvis/mesh/terminal.py");
+    return new Promise(resolve=>{
+      const proc=execFile("python",["-B","-X","utf8",entry],{windowsHide:true,timeout:15000,maxBuffer:196608},
+        (err,stdout)=>{if(!err)try{return resolve(JSON.parse(stdout))}catch{}resolve(null)});
+      proc.stdin.on("error",()=>{});
+      proc.stdin.end(JSON.stringify(input));
+    });
+  });
   ipcMain.handle("jarvis:mesh-status", async (event) => {
     if (event.sender !== mainWindow?.webContents || JARVIS_WEB_URL ||
         process.env.JARVIS_MESH_DISABLED === "1") return null;
