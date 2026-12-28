@@ -39,12 +39,12 @@ export type BackendConfig = {
 }
 
 export type PhoneState = {
-  portable?:boolean;cloud?:boolean;desktop?:boolean;desktopVoice?:boolean;board?:boolean
+  pcSpeech?:boolean;portable?:boolean;cloud?:boolean;desktop?:boolean;desktopVoice?:boolean;board?:boolean
   type: string; text?: string; active?:boolean; voice?:boolean; planner:boolean
   devices: {role:string;name:string;online:boolean}[]
   environment: {soc_c?:number;free_mb?:number;shared:boolean;c3:boolean;activity:boolean}
   tasks: {name:string;state:string;witnessed:boolean;result?:unknown}[]
-  notes: {id:string;text:string;revision:number;mine:boolean}[]
+  notes: {id:string;text:string;revision:number;mine:boolean;source?:string}[]
   alerts: {id:string;text:string}[]
 }
 declare global {
@@ -69,6 +69,7 @@ export type RuntimeState = {
   visualState: string
   sleeping: boolean
   serviceReady: boolean
+  phonePreparing?: string
   micReady: boolean
   microphoneId: string
   volume: number
@@ -545,10 +546,31 @@ class RealtimeStore {
       case "paired": this.update({connection:"live",mobileLabel:event.portable&&!event.desktop?"随身在线":"已连接",phoneVoice:event.voice,serviceReady:true,...(!this.state.serviceReady?{error:""}:{})}); native("volume",String(this.state.volume));break
       case "offline": case "revoked": case "paused":
         this.currentAssistantId=null
-        this.update({mobileLabel:event.type==="revoked"?"连接手机":event.type==="offline"?"正在重连":"已暂停",phase:"idle",micReady:false,serviceReady:false,connection:"offline",
+        this.update({mobileLabel:event.type==="revoked"?"连接手机":event.type==="offline"?"正在重连":"已暂停",phase:"idle",phonePreparing:"",micReady:false,serviceReady:false,connection:"offline",
           ...(event.type==="revoked"?{messages:[],phone:undefined,phoneVoice:false}:{})});break
-      case "mic": this.update({micReady:event.active,phase:event.active?"listening":"idle",error:""});break
-      case "asr.completed": if(text){this.appendMessage("user",text);this.update({phase:"thinking"})}break
+      case "asr.discard":
+        this.update({messages:this.state.messages.filter(m=>m.id!==this.currentUserId),phase:idle})
+        this.currentUserId=null
+        break
+      case "asr.partial":
+        if(this.currentUserId)this.updateMessage(this.currentUserId,{text})
+        else this.currentUserId=this.appendMessage("user",text,{streaming:true})
+        this.update({phase:"asr"})
+        break
+      case "voice.preparing":this.update({phonePreparing:text,error:"",micReady:false});break
+      case "mic":
+        this.update({phonePreparing:""})
+        if(!event.active&&this.currentUserId){
+          this.update({messages:this.state.messages.filter(m=>m.id!==this.currentUserId)})
+          this.currentUserId=null
+        }
+        this.update({micReady:event.active,phase:event.active?"listening":"idle",error:""});break
+      case "asr.completed": if(text){
+        if(this.currentUserId)this.updateMessage(this.currentUserId,{text,streaming:false})
+        else this.appendMessage("user",text)
+        this.currentUserId=null
+        this.update({phase:"thinking"})
+      }break
       case "assistant.started":this.currentAssistantId=null;this.update({phase:"thinking"});break
       case "assistant.delta":{
         if(!this.currentAssistantId)this.currentAssistantId=this.appendMessage("assistant","",{streaming:true})
@@ -557,10 +579,10 @@ class RealtimeStore {
         break
       }
       case "audio":this.update({phase:"speaking"});break
-      case "assistant.interrupted":case "assistant.completed":case "error":
+      case "audio.done":case "assistant.interrupted":case "assistant.completed":case "error":
         this.updateMessage(this.currentAssistantId,{streaming:false})
         this.currentAssistantId=null
-        this.update({phase:idle,error:event.type==="error"?(text||"请检查电脑上的语音服务"):""});break
+        this.update({phase:event.type==="assistant.completed"&&this.state.phase==="speaking"&&this.state.micReady&&this.state.phone?.portable&&!this.state.phone.pcSpeech?"speaking":idle,error:event.type==="error"?(text||"请检查电脑上的语音服务"):""});break
     }
   }
   async bootstrap() {

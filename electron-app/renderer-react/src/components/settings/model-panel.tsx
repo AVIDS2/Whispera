@@ -98,6 +98,6 @@ export function ModelPanel(){
       {message&&<output data-error={failed}>{message}</output>}
       {provider.custom&&<button className="model-forget" disabled={!!working} onClick={()=>confirm?run("remove"):ask(true)}>{confirm?"再次点击确认移除":"移除自填密钥"}</button>}
     </>}
-    {mobile&&<p>语音 · {phone?.desktopVoice?"电脑实时语音在线，使用电脑端设置":"手机端单次识别，需系统中文离线语音包"}</p>}
+    {mobile&&<p>语音 · {!phone?.portable||phone.pcSpeech?"电脑实时语音在线，使用电脑端设置":"手机本地识别与朗读 · 连续对话和语音打断"}</p>}
   </section>
 }

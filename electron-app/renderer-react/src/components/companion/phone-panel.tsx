@@ -25,7 +25,8 @@ export function PhonePanel(){
     <div className="quick-tray">{tabs.map(x=><button key={x} aria-pressed={x===tab} onClick={()=>setTab(x)}>{x}</button>)}</div>
     {tab==="设备"&&<>
       <div className="mesh-grid">{s.devices.map((d,i)=><div key={i} data-online={d.online}><strong>{d.name}</strong><span><i/>{d.online?"在线":"离线"}</span></div>)}</div>
-      {s.portable&&<p>{s.cloud?"随身服务 · VPS":"随身服务正在连接"}<br/>{s.desktopVoice?"语音 · 电脑实时模式":"语音 · 手机单次识别"}</p>}
+      {s.portable&&<p>{s.cloud?"随身服务 · VPS":"随身服务正在连接"}<br/>{s.pcSpeech?"电脑实时语音 · 桌面工具":"手机实时语音 · 本地识别与朗读"}</p>}
+      {s.portable&&phoneVoice&&s.desktopVoice&&<button onClick={()=>native("pcSpeech",s.pcSpeech?"off":"on")}>{s.pcSpeech?"切回手机语音":"切换到电脑语音与工具"}</button>}
       {(!s.portable||s.board)&&<><p>X3 芯片 {e?.soc_c??"—"} °C　·　可用 {e?.free_mb??"—"} MiB</p>
       <p>ESP32-C3 {e?.c3?"在线":"未连接"}　·　{phoneVoice?"语音已授权":"仅授权任务"}</p></>}
       <button onClick={()=>native("pause")}>暂停后台连接</button>
@@ -38,6 +39,6 @@ export function PhonePanel(){
     {tab==="记忆"&&(e?.shared?<><input value={note} maxLength={240} placeholder={s.portable?"添加随身记忆":"添加一条共享记忆"} onChange={x=>{setNote(x.target.value);setSent(false)}}/>
       {[0,1].map(m=><button key={m} disabled={sent||!note.trim()} onClick={()=>{phoneSend("save",{text:note.trim(),minutes:m});setSent(true);setTimeout(()=>setSent(false),2000)}}>{m?"1 分钟后提醒":"保存"}</button>)}
       {s.alerts.map(x=><p key={x.id}>{x.text}<button onClick={()=>phoneSend("ack",{id:x.id})}>确认</button></p>)}
-      {s.notes.map(x=><p key={x.id}>{x.text}{x.mine&&<button onClick={()=>phoneSend("forget",{id:x.id,revision:x.revision})}>删除</button>}</p>)}</>:<p>请检查随身服务连接及配对时的记忆授权。</p>)}
+      {s.notes.map(x=><p key={x.id}>{x.source==="mem0"?"电脑 · ":""}{x.text}{x.mine&&<button onClick={()=>phoneSend("forget",{id:x.id,revision:x.revision})}>{x.source==="mem0"?"移除副本":"删除"}</button>}</p>)}</>:<p>请检查随身服务连接及配对时的记忆授权。</p>)}
   </div>
 }

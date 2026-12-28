@@ -19,7 +19,7 @@ import { ChatBubble } from "@/components/chat/chat-bubble"
 import { GrokCharacterHost } from "@/components/character/grok-character-host"
 import { MeshPanel, useMesh } from "./mesh-island"
 import { PhonePanel } from "./phone-panel"
-import { mobile, realtimeStore, type RuntimeState } from "@/lib/realtime-store"
+import { mobile, native, realtimeStore, type RuntimeState } from "@/lib/realtime-store"
 
 type CompanionViewProps = {
   runtime: RuntimeState
@@ -88,10 +88,10 @@ export function CompanionView({ runtime, characterSettings, theme, onThemeChange
   const interruptible = speaking || runtime.phase === "thinking"
   const follow = characterSettings.followPointer && !characterSettings.manualHold && !characterSettings.paused
   const phase = connecting ? "connecting" : sleeping ? "sleeping" : speaking ? "speaking" : thinking ? "thinking" : listening ? "listening" : "idle"
-  const primary = mobile && !isLive ? runtime.mobileLabel??"连接手机" : mobile && !runtime.phoneVoice ? "跨端设备" : runtime.interrupting ? "正在停止" : connecting ? "正在连接" : speaking ? "正在回应" : thinking ? (runtime.phase === "asr" ? "正在识别" : "正在思考") : sleeping ? "唤醒 Jarvis" : listening ? "正在聆听" : "开始语音对话"
+  const primary = runtime.phonePreparing ? "正在准备语音" : mobile && !isLive ? runtime.mobileLabel??"连接手机" : mobile && !runtime.phoneVoice ? "跨端设备" : runtime.interrupting ? "正在停止" : connecting ? "正在连接" : speaking ? "正在回应" : thinking ? (runtime.phase === "asr" ? "正在识别" : "正在思考") : sleeping ? "唤醒 Jarvis" : listening ? "正在聆听" : "开始语音对话"
   const voiceLabel = interruptible ? "停止回应" : listening ? "进入待机" : primary
   const engine = speech ? engines[speech.engine]?.split(" · ")[0] : null
-  const subtitle = mobile ? !isLive?"打开设备中心":!runtime.phoneVoice?"手机已配对":listening?"轻点关闭麦克风":interruptible?"轻点停止":runtime.phone?.portable&&!runtime.phone.desktopVoice?"随身模式 · 单次说话":"轻点开启麦克风" : connecting ? "正在准备语音服务" : interruptible ? "轻点停止" : sleeping ? "轻点唤醒" : [engine, speech && modes[speech.mode]].filter(Boolean).join("  ·  ") || "轻点开启麦克风"
+  const subtitle = mobile ? !isLive?"打开设备中心":!runtime.phoneVoice?"手机已配对":runtime.phonePreparing?runtime.phonePreparing:interruptible?"开口打断 · 轻点停止":listening?"轻点关闭麦克风":runtime.phone?.portable&&!runtime.phone.pcSpeech?"随身模式 · 连续对话":"轻点开启麦克风" : connecting ? "正在准备语音服务" : interruptible ? "轻点停止" : sleeping ? "轻点唤醒" : [engine, speech && modes[speech.mode]].filter(Boolean).join("  ·  ") || "轻点开启麦克风"
   const latestText = runtime.messages.at(-1)?.text
 
   function show(next: Panel | null) {
@@ -151,6 +151,7 @@ export function CompanionView({ runtime, characterSettings, theme, onThemeChange
     try { await fn() } catch { setIssue(message) } finally { setWorking(false) }
   }
   function activate() {
+    if(mobile&&runtime.phonePreparing){native("mic");return}
     if(mobile&&(!isLive||!runtime.phoneVoice)){toggle("devices");return}
     if (interruptible) { realtimeStore.interrupt(); return }
     void act(async () => {
