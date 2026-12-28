@@ -331,3 +331,19 @@
 .companion-shell .quick-row:hover{background:var(--well)}
 .companion-shell .island-quick .quick-tray button{border-radius:14px;height:40px}
 @media(prefers-reduced-motion:reduce){.companion-shell .hold-clock{display:none}}
+
+.island-bar .capture-switch{height:36px;padding:0 11px;color:var(--tint);font-size:12px;font-weight:550;background:var(--well);border-radius:18px;white-space:nowrap}
+.island-bar .capture-switch:enabled:hover{background:var(--active)}
+.island-bar:has(.capture-switch) .island-wave{margin-right:3px;gap:2px}
+.island-bar .voice-label small{font-weight:400}
+.shell-brand svg{stroke:none!important}
+@media(max-width:405px){
+ .island-bar:has(.capture-switch) .island-wave{display:none}
+ .island-bar .capture-switch{padding:0 8px}
+ .island-bar .voice-main{gap:8px}
+}
+@media(max-width:350px){
+ .island-bar:has(.capture-switch){padding:0 7px;gap:3px}
+ .island-bar:has(.capture-switch) .island-round{width:34px;height:34px}
+ .island-bar:has(.capture-switch) .voice-label small{display:none}
+}

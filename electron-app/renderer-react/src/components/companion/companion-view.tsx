@@ -1,9 +1,10 @@
+import { InputGroup, InputGroupAddon, InputGroupTextarea, InputGroupButton } from "@/components/ui/input-group"
 import {IslandActivity} from "./island-activity"
 import "./companion-panels.css"
 import "./island.css"
 import { useState, useRef, useEffect } from "react"
 import {
-  Mic, MicOff, ArrowUp, Settings2, MessageCircle, Sparkles,
+  Mic, MicOff, ArrowUp, ArrowDown, Settings2, MessageCircle, Sparkles,
   AudioLines, MessagesSquare, Moon, Sun, X, Plus, Network, ChevronUp, ChevronRight,
   Minus, Maximize2, Square, LoaderCircle, History, MousePointer2, Headphones,
 } from "lucide-react"
@@ -85,7 +86,7 @@ function Wave({ active, input }: { active: boolean; input:boolean }) {
 export function CompanionView({ runtime, characterSettings, theme, onThemeChange, onUpdateCharacterSettings, onTriggerCharacterAction }: CompanionViewProps) {
   const [panel, setPanel] = useState<Panel | null>(null)
   const [lastPanel, setLastPanel] = useState<Panel>("quick")
-  const [holdMode,setHoldMode]=useState(()=>(localStorage.getItem("jarvis.ptt")??(mobile?"0":"1"))==="1")
+  const [holdMode,setHoldMode]=useState(()=>localStorage.getItem("jarvis.ptt")==="1")
   const [holding,setHolding]=useState(false)
   const [abandon,setAbandon]=useState(false)
   const [mounted,setMounted]=useState(false)
@@ -98,7 +99,8 @@ export function CompanionView({ runtime, characterSettings, theme, onThemeChange
   const [working, setWorking] = useState(false)
   const [issue, setIssue] = useState("")
   const scroll = useRef<HTMLDivElement>(null)
-  const textBox = useRef<HTMLInputElement>(null)
+  const textBox = useRef<HTMLTextAreaElement>(null)
+  const [away,setAway]=useState(false)
   const sticky = useRef(true)
   const quickButton = useRef<HTMLButtonElement>(null)
   const isLive = runtime.connection === "live"
@@ -111,11 +113,13 @@ export function CompanionView({ runtime, characterSettings, theme, onThemeChange
   const interruptible = speaking || runtime.phase === "thinking"
   const follow = characterSettings.followPointer && !characterSettings.manualHold && !characterSettings.paused
   const phase = connecting ? "connecting" : sleeping ? "sleeping" : speaking ? "speaking" : thinking ? "thinking" : listening ? "listening" : "idle"
-  const push=holdMode&&(!mobile||!!(runtime.phone?.portable&&runtime.phoneVoice&&isLive))
+  const canHold=!mobile||!!(runtime.phone?.portable&&runtime.phoneVoice&&isLive&&!runtime.phone.pcSpeech)
+  const push=holdMode&&canHold
   useEffect(()=>{
     if(mobile&&push)native("ptt","warm")
   },[push])
   function chooseMode(value:boolean){
+    if(!canHold||working||connecting||value===push)return
     if(pressed.current)finishHold(true)
     if(!value&&mobile)native("ptt","cancel")
     else if(runtime.micReady)void realtimeStore.muteMicrophone()
@@ -146,10 +150,10 @@ export function CompanionView({ runtime, characterSettings, theme, onThemeChange
     const id=window.setTimeout(()=>setMounted(false),240)
     return ()=>window.clearTimeout(id)
   },[panel])
-  const primary = holding ? abandon?"松开取消":runtime.micReady?"松开发送":"正在准备" : push&&!busy&&!runtime.phonePreparing?"按住说话":runtime.phonePreparing ? "正在准备语音" : mobile && !isLive ? runtime.mobileLabel??"连接手机" : mobile && !runtime.phoneVoice ? "跨端设备" : runtime.interrupting ? "正在停止" : connecting ? "正在连接" : speaking ? "正在回应" : thinking ? (runtime.phase === "asr" ? "正在识别" : "正在思考") : sleeping ? "唤醒 Jarvis" : listening ? "正在聆听" : "开始语音对话"
+  const primary = holding ? abandon?"松开取消":runtime.micReady?"松开发送":"正在准备" : push&&!busy&&!runtime.phonePreparing?"按住说话":runtime.phonePreparing ? "正在准备语音" : mobile && !isLive ? runtime.mobileLabel??"连接手机" : mobile && !runtime.phoneVoice ? "跨端设备" : runtime.interrupting ? "正在停止" : connecting ? "正在连接" : speaking ? "正在回应" : thinking ? (runtime.phase === "asr" ? "正在识别" : "正在思考") : sleeping ? "唤醒 Jarvis" : listening ? "正在聆听" : "连续对话"
   const voiceLabel = push?primary:interruptible ? "停止回应" : listening ? "进入待机" : primary
   const engine = speech ? engines[speech.engine]?.split(" · ")[0] : null
-  const subtitle = push?(interruptible?"按住打断并说话":runtime.phase==="asr"?"已松开 · 正在转写":runtime.phonePreparing||"松开发送 · 滑出取消"):mobile ? !isLive?"打开设备中心":!runtime.phoneVoice?"手机已配对":runtime.phonePreparing?runtime.phonePreparing:interruptible?"开口打断 · 轻点停止":listening?"轻点关闭麦克风":runtime.phone?.portable&&!runtime.phone.pcSpeech?"随身模式 · 连续对话":"轻点开启麦克风" : connecting ? "正在准备语音服务" : interruptible ? "轻点停止" : sleeping ? "轻点唤醒" : [engine, speech && modes[speech.mode]].filter(Boolean).join("  ·  ") || "轻点开启麦克风"
+  const subtitle = push?(interruptible?"按住打断并说话":runtime.phase==="asr"?"已松开 · 正在转写":runtime.phonePreparing||"松开发送 · 滑出取消"):mobile ? !isLive?"打开设备中心":!runtime.phoneVoice?"手机已配对":runtime.phonePreparing?runtime.phonePreparing:interruptible?"开口打断 · 轻点停止":listening?"轻点关闭麦克风":runtime.phone?.portable&&!runtime.phone.pcSpeech?"随身模式 · 连续对话":"轻点开始 · 自动接续" : connecting ? "正在准备语音服务" : interruptible ? "轻点停止" : sleeping ? "轻点唤醒" : [engine, speech && modes[speech.mode]].filter(Boolean).join("  ·  ") || "轻点开始 · 自动接续"
   const latestText = runtime.messages.at(-1)?.text
 
   function show(next: Panel | null) {
@@ -181,7 +185,8 @@ export function CompanionView({ runtime, characterSettings, theme, onThemeChange
   useEffect(() => {
     if (panel !== "chat") return
     sticky.current = true
-    textBox.current?.focus({ preventScroll: true })
+    setAway(false)
+    if(!mobile)textBox.current?.focus({ preventScroll: true })
   }, [panel])
   useEffect(() => {
     if (panel === "chat" && sticky.current && scroll.current) scroll.current.scrollTop = scroll.current.scrollHeight
@@ -223,16 +228,17 @@ export function CompanionView({ runtime, characterSettings, theme, onThemeChange
     setInput("")
     show("chat")
   }, "新建会话失败，请稍后再试。")
-  const send = () => {
-    const text = input.trim()
-    if (!text || busy) return
+  const send = (again?:string) => {
+    const text = (again??input).trim()
+    if (!text || busy || working || connecting) return
     void act(async () => {
       if (!isLive) await realtimeStore.connect(false)
       if (sleeping) await realtimeStore.setSleeping(false)
       if (!realtimeStore.sendText(text)) throw new Error()
       sticky.current = true
-      setInput("")
-      textBox.current?.focus()
+      if(!again)setInput(value=>value===input?"":value)
+      setAway(false)
+      if(!mobile)textBox.current?.focus()
     }, "消息未发送，已保留草稿。")
   }
   function changeMode(mode: string) {
@@ -289,11 +295,11 @@ export function CompanionView({ runtime, characterSettings, theme, onThemeChange
             {speech && <div className="mode-picker" role="group" aria-label="对话方式" data-mode={speech.mode}>
               {Object.entries(modes).map(([key,label]) => <button key={key} disabled={working || connecting} onClick={() => changeMode(key)} aria-pressed={speech.mode === key}>{label}</button>)}
             </div>}
-            <div className="hold-picker" role="group" aria-label="录音方式">
+            {canHold&&<div className="hold-picker" role="group" aria-label="录音方式">
               <button aria-pressed={!holdMode} onClick={()=>chooseMode(false)}>连续对话</button>
               <button aria-pressed={holdMode} onClick={()=>chooseMode(true)}>按住说话</button>
-            </div>
-            {holdMode&&mobile&&<small>{push?"按住使用手机本地识别":"需要随身模式与对话授权"}</small>}
+            </div>}
+            {mobile&&<small>{canHold?"手机本地语音 · 支持连续对话和按住说话":"电脑语音支持连续对话，按住说话需切回手机本地语音"}</small>}
             <VolumeControl />
             <button className="quick-row" onClick={() => openSettings("runtime")}><Headphones/>{mobile?"模型与语音":"声音与麦克风"}<span>{engine}</span><ChevronRight/></button>
             <div className="quick-row"><MousePointer2/>跟随指针<Switch aria-label="跟随指针" checked={follow} onCheckedChange={on => onUpdateCharacterSettings(on ? { followPointer:true, paused:false, manualHold:false } : { followPointer:false })}/></div>
@@ -309,15 +315,29 @@ export function CompanionView({ runtime, characterSettings, theme, onThemeChange
           {mounted && lastPanel === "chat" && <>
             <div className="conversation-flow" ref={scroll} onScroll={({currentTarget: el}) => {
               sticky.current = el.scrollHeight - el.scrollTop - el.clientHeight < 45
+              setAway(!sticky.current)
             }}>
-              {!runtime.messages.length ? <div className="chat-empty"><MessageCircle/><strong>想聊点什么？</strong><span>可以直接打字，无需打开麦克风</span></div>
-                : runtime.messages.map(message => <ChatBubble key={message.id} message={message}/>)}
+              {!runtime.messages.length ? <div className="chat-empty"><JarvisLogo/><strong>有什么想一起做的？</strong>
+                <span>打字，或用下方麦克风说话</span>
+                <div>{["帮我梳理今天的计划","把下面的内容整理成要点"].map(t=><button key={t} onClick={()=>{setInput(t);textBox.current?.focus()}}>{t}</button>)}</div></div>
+                : runtime.messages.map((message,i,list) => <ChatBubble key={message.id} message={message}
+                  edit={message.role==="user"&&!input?text=>{setInput(text);textBox.current?.focus()}:undefined}
+                  retry={!busy&&!working&&!connecting&&i===list.length-1&&message.role==="assistant"&&!message.tool&&list[i-1]?.role==="user"?()=>send(list[i-1].text):undefined}/>)}
             </div>
-            <form className="island-compose" onSubmit={event => { event.preventDefault(); send() }}>
-              <input ref={textBox} value={input} onChange={event => setInput(event.target.value)}
-                onKeyDown={event => { if (event.key === "Enter" && event.nativeEvent.isComposing) event.preventDefault() }}
-                aria-label="输入消息" placeholder={busy ? "可先输入下一条消息" : "给 Jarvis 发消息"} />
-              <button aria-label="发送消息" type="submit" disabled={!input.trim() || busy || working || connecting}><ArrowUp/></button>
+            {away&&<button className="chat-jump" aria-label="回到最新消息" onClick={()=>{if(scroll.current)scroll.current.scrollTop=scroll.current.scrollHeight}}><ArrowDown/></button>}
+            <form className="chat-entry" onSubmit={event=>{event.preventDefault();send()}}>
+              <InputGroup>
+                <InputGroupTextarea rows={1} ref={textBox} value={input} maxLength={mobile?1200:undefined}
+                  onChange={e=>setInput(e.target.value)}
+                  onKeyDown={e=>{
+                    if(e.key!=="Enter"||e.nativeEvent.isComposing||e.keyCode===229||e.shiftKey||mobile)return
+                    e.preventDefault();send()
+                  }}
+                  aria-label="输入消息" placeholder={busy?"可先输入下一条消息":"给 Jarvis 发消息"}/>
+                <InputGroupAddon align="inline-end">
+                  <InputGroupButton size="icon-sm" aria-label="发送消息" type="submit" disabled={!input.trim()||busy||working||connecting}><ArrowUp/></InputGroupButton>
+                </InputGroupAddon>
+              </InputGroup>
             </form>
           </>}
         </div>
@@ -343,6 +363,9 @@ export function CompanionView({ runtime, characterSettings, theme, onThemeChange
           <span className="voice-label" aria-live="polite"><strong key={primary}>{primary}</strong>{holding?<HoldHint cancel={abandon} ready={runtime.micReady}/>:<small>{subtitle}</small>}</span>
           <Wave active={speaking} input={holding&&!mobile}/>
         </button>
+        {canHold&&<button className="capture-switch" disabled={working||connecting||holding||busy}
+          aria-label={push?"切换到连续对话":"切换到按住说话"} title={push?"切换到连续对话":"切换到按住说话"}
+          onClick={()=>chooseMode(!push)}>{push?"连续对话":"按住说话"}</button>}
         <button className="island-round" title="文字对话 · Ctrl + J" aria-label="文字对话" aria-expanded={panel === "chat"} onClick={() => toggle(mobile&&(!runtime.phoneVoice||!isLive)?"devices":"chat")}><MessageCircle/></button>
         <button className="island-round" ref={quickButton} title={panel ? "收起" : "快捷控制"} aria-label={panel ? "收起灵动岛" : "快捷控制"} aria-expanded={!!panel}
           onClick={() => show(panel ? null : "quick")}><ChevronUp className="island-chevron"/></button>

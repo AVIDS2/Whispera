@@ -89,3 +89,19 @@ test("a brief gap between packets keeps the same playback and interrupt state", 
     { type: "playback.state", active: false }
   ])
 })
+
+test("two hands-free turns retain listening without a second microphone click", () => {
+  store.update({micReady:true, sleeping:false})
+  const before=store.getSnapshot().messages.length
+  for (const i of [1,2]) {
+    const request_id="handsfree-"+i
+    emit("asr.started")
+    emit("asr.completed",{text:"问题"+i})
+    emit("assistant.started",{request_id})
+    emit("assistant.delta",{request_id,text:"答复"+i})
+    emit("assistant.completed",{request_id})
+    assert.equal(store.getSnapshot().micReady,true)
+    assert.equal(store.getSnapshot().phase,"listening")
+  }
+  assert.deepEqual(store.getSnapshot().messages.slice(before).map(m=>m.text),["问题1","答复1","问题2","答复2"])
+})

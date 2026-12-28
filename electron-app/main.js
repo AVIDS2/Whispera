@@ -1928,7 +1928,24 @@ app.whenReady().then(() => {
     if (event.sender !== mainWindow?.webContents || JARVIS_WEB_URL || !event.sender.getURL().startsWith("file:")) return;
     const folder = path.join(process.env.LOCALAPPDATA || app.getPath("userData"), "JarvisMesh");
     const url = "http://127.0.0.1:19446/";
-    const res = await fetch(url, {signal:AbortSignal.timeout(3500),redirect:"error"});
+    const probe = () => fetch(url, {signal:AbortSignal.timeout(3500),redirect:"error"}).catch(()=>null);
+    let res=await probe();
+    if(!res){
+      const home=path.resolve(REPO_ROOT, "../jarvis");
+      const mobile=path.join(home,"runtime","mobile-env");
+      const python=path.join(mobile,"Scripts","pythonw.exe");
+      if(!fs.existsSync(path.join(mobile,"mobile.ready"))||!fs.existsSync(python)) throw new Error("Gateway missing");
+      const child=spawn(python,["-B",path.join(home,"mesh","gateway.py")],{
+        cwd:home,windowsHide:true,detached:true,stdio:"ignore"
+      });
+      child.on("error",()=>sendServiceEvent("start.error",{service:"gateway"}));
+      child.unref();
+      for(let attempt=0;attempt<32&&!res;attempt++){
+        await new Promise(resolve=>setTimeout(resolve,250));
+        res=await probe();
+      }
+    }
+    if(!res)throw new Error("Device center unavailable");
     if (!res.ok) throw new Error("Offline");
     fs.mkdirSync(folder,{recursive:true});
     fs.writeFileSync(path.join(folder,"current-session.txt"),getJarvisSessionId() || "");

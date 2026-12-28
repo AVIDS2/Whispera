@@ -18,7 +18,7 @@ export function PhonePanel(){
   const e=s?.environment
   if(!serviceReady||!s)return <div className="phone-page">
     <strong>{label}</strong>
-    <p>在电脑灵动岛打开「设备中心」，用自己的手机扫描五分钟内有效的二维码。</p>
+    <p>连接电脑所在的 Wi-Fi，打开电脑的「跨端设备 → 设备中心」，生成直连二维码。已有服务器也可以选择随身模式。</p>
     {label==="连接手机"?<>
       <button className="phone-primary" onClick={()=>native("scan")}><QrCode/> 扫描电脑二维码</button>
       <details><summary>手动配对</summary>
@@ -26,14 +26,15 @@ export function PhonePanel(){
       <button onClick={()=>{native("pair",code);setCode("")}}>连接设备</button></details>
     </>:<><button onClick={()=>native("retry")}>重新连接</button><button onClick={()=>native("reset")}>清除本机配对</button><p>清除后请在电脑设备中心撤销旧授权。</p></>}
   </div>
-  const tabs=s.portable?["设备","任务","工作台","插件","记忆"]:["设备","任务","记忆"]
+  const tabs=s.lan?["设备"]:s.portable?["设备","任务","工作台","插件","记忆"]:["设备","任务","记忆"]
   return <div className="phone-page">
     <div className="quick-tray">{tabs.map(x=><button key={x} aria-pressed={x===tab} onClick={()=>setTab(x)}>{x}{x==="任务"&&s.kernel?.jobs.some(j=>j.state==="confirm")?" •":""}</button>)}</div>
     {tab==="设备"&&<>
       <div className="mesh-grid">{s.devices.map((d,i)=><div key={i} data-online={d.online}><strong>{d.name}</strong><span><i/>{d.online?"在线":"离线"}</span></div>)}</div>
       {s.portable&&<p>{s.cloud?"随身服务 · VPS":"随身服务正在连接"}<br/>{s.pcSpeech?"电脑实时语音 · 桌面工具":"手机实时语音 · 本地识别与朗读"}</p>}
       {s.portable&&phoneVoice&&s.desktopVoice&&<button onClick={()=>native("pcSpeech",s.pcSpeech?"off":"on")}>{s.pcSpeech?"切回手机语音":"切换到电脑语音与工具"}</button>}
-      {(!s.portable||s.board)&&<><p>X3 芯片 {e?.soc_c??"—"} °C　·　可用 {e?.free_mb??"—"} MiB</p>
+      {s.lan&&<p>局域网直连 · {s.desktopVoice?"电脑语音可用":"正在等待电脑语音服务"}<br/>请保持电脑在线。可用文字和语音，随身服务需另外配对。</p>}
+      {!s.lan&&(!s.portable||s.board)&&<><p>X3 芯片 {e?.soc_c??"—"} °C　·　可用 {e?.free_mb??"—"} MiB</p>
       <p>ESP32-C3 {e?.c3?"在线":"未连接"}　·　{phoneVoice?"语音已授权":"仅授权任务"}</p></>}
       <button onClick={()=>native("pause")}>暂停后台连接</button>
       <button onClick={()=>confirm?phoneSend("logout"):setConfirm(true)}>{confirm?"确认解除配对":"解除配对"}</button></>}

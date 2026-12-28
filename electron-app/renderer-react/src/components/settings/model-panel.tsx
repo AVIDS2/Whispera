@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react"
-import { Check, ChevronDown, ChevronRight, Eye, EyeOff, KeyRound, LoaderCircle, Search, ShieldCheck, X } from "lucide-react"
+import { ChevronRight, Eye, EyeOff, KeyRound, LoaderCircle, ShieldCheck } from "lucide-react"
 import { mobile, phoneSend, useRealtimeStore } from "@/lib/realtime-store"
 import "./model-panel.css"
 
@@ -8,7 +8,13 @@ type Provider = {id:string;name:string;preferred:string;models:Model[];configure
 type Profile = {provider:string;model:string;providers:Provider[]}
 type Result = {ok:boolean;data?:Profile & {ms?:number}}
 type Request = {type:string;provider?:string;model?:string;secret?:string}
-const colors:Record<string,string>={deepseek:"#426bfa",xiaomi:"#d46018","moonshotai-cn":"#41607f","minimax-cn":"#b53170",openai:"#158169",anthropic:"#b95b3a",google:"#6953d2",xai:"#555968"}
+import { logos } from "./provider-icons"
+import { Command, CommandInput, CommandItem, CommandList, CommandEmpty } from "@/components/ui/command"
+import { Dialog, DialogContent, DialogTitle, DialogDescription } from "@/components/ui/dialog"
+
+function Mark({id}:{id:string}){
+  return <span className="provider-mark"><img src={logos[id]} alt="" width="24" height="24"/></span>
+}
 
 async function request(m:Request):Promise<Result>{
   if(!mobile){
@@ -65,39 +71,47 @@ export function ModelPanel(){
   const matches=options.filter(o=>(o.name+" "+o.id).toLowerCase().includes(query.toLowerCase().trim()))
   return <section className="model-hub">
     <header><h3>{title}</h3><span>{mobile?"VPS":"本机"} · Pi AI</span></header>
-    {picker?<div className="model-picker">
-      <div className="model-search"><Search/><input autoFocus={!mobile} placeholder={picker==="provider"?"搜索厂商":"搜索模型名称或 ID"} value={query} onChange={e=>search(e.target.value)}/><button aria-label="关闭列表" onClick={reset}><X/></button></div>
-      {matches.map(item=><button key={item.id} onClick={()=>{
-        if("preferred" in item){
-          if(item.id!==id){select(item.id);setModel(item.id===profile.provider?profile.model:item.preferred);enter("")}
-        }else setModel(item.id)
-        reset()
-      }}>
-        {"preferred" in item&&<i style={{background:colors[item.id]}}>{item.name.slice(0,1)}</i>}
-        <span>{item.name}<small>{"preferred" in item?(item.configured?"已配置":"需要密钥"):item.id}</small></span>
-        {item.id===(picker==="model"?model:id)&&<Check/>}
-      </button>)}
-      {!matches.length&&<p>没有匹配的结果</p>}
-    </div>:<>
-      <fieldset disabled={!!working}>
-        <button className="model-row" onClick={()=>pick("provider")}><i style={{background:colors[id]}}>{provider.name.slice(0,1)}</i>
-          <span><small>模型提供商</small>{provider.name}</span><ChevronRight/></button>
+    <Dialog open={!!picker} onOpenChange={open=>{if(!open)reset()}}>
+      <DialogContent className="provider-dialog app-no-drag">
+        <DialogTitle>{picker==="model"?"选择模型":"选择提供商"}</DialogTitle>
+        <DialogDescription className="sr-only">输入名称搜索，用方向键选择，回车确认。</DialogDescription>
+        <Command shouldFilter={false} label="搜索可用模型">
+          <CommandInput placeholder={picker==="provider"?"搜索提供商":"搜索模型名称或 ID"} value={query} onValueChange={search}/>
+          <CommandList>
+            <CommandEmpty>没有找到结果，试试其他名称</CommandEmpty>
+            {matches.map(item=><CommandItem value={item.id} key={item.id}
+              data-checked={item.id===(picker==="model"?model:id)} onSelect={()=>{
+                if("preferred" in item){
+                  if(item.id!==id){select(item.id);setModel(item.id===profile.provider?profile.model:item.preferred);enter("")}
+                }else setModel(item.id)
+                reset()
+              }}>
+              <Mark id={"preferred" in item?item.id:id}/>
+              <span className="provider-label">{item.name}<small>{"preferred" in item?(item.configured?"已配置":"需要密钥"):item.id}</small></span>
+            </CommandItem>)}
+          </CommandList>
+        </Command>
+      </DialogContent>
+    </Dialog>
+    <>      <fieldset disabled={!!working}>
+        <button className="model-row" onClick={()=>pick("provider")}><Mark id={id}/>
+          <span><small>提供商</small>{provider.name}</span><ChevronRight/></button>
         <button className="model-row" onClick={()=>pick("model")}>
-          <span><small>模型{current?.context?" · "+Math.round(current.context/1000)+"K 上下文":""}</small>{current?.name||model}</span><ChevronDown/></button>
+          <span><small>模型{current?.context?" · "+new Intl.NumberFormat("en",{notation:"compact"}).format(current.context)+" 上下文":""}</small>{current?.name||model}</span><ChevronRight/></button>
         <div className="model-secret"><KeyRound/><input type={visible?"text":"password"} aria-label="API 密钥" autoComplete="off" spellCheck={false}
-           placeholder={provider.configured?"已配置 · 粘贴新密钥可替换":"粘贴 API 密钥"} maxLength={512} value={secret}
+           placeholder={provider.configured?"已配置密钥 · 粘贴替换":"粘贴 API 密钥"} maxLength={512} value={secret}
            onChange={e=>{enter(e.target.value);show("");fail(false);ask(false)}}/>
           {secret&&<button aria-label={visible?"隐藏密钥":"显示密钥"} onClick={()=>reveal(!visible)}>{visible?<EyeOff/>:<Eye/>}</button>}</div>
       </fieldset>
-      <p><ShieldCheck/>{mobile?"密钥保存在你的 VPS。随身文字与手机离线识别的文本使用此模型。":"自填密钥由 Windows 加密保存。仅更改电脑对话模型。"}测试和启用会各发一次短请求，可能计费。</p>
+      <p><ShieldCheck/>{mobile?"密钥保存在你的 VPS。随身文字与手机离线识别的文本使用此模型。":"密钥由 Windows 加密保存。"}验证可能产生费用。</p>
       {mobile&&changed&&<p>切换后清空随身对话上下文。已授权的随身记忆将提供给新模型。</p>}
       <div className="model-actions">
         <button disabled={!valid||!!working} onClick={()=>run("test")}>{working==="test"?<LoaderCircle className="animate-spin"/>:null}测试连接</button>
-        <button disabled={!valid||!changed||!!working} onClick={()=>run("apply")}>{working==="apply"?<LoaderCircle className="animate-spin"/>:null}{changed?"验证并启用":"已选用"}</button>
+        <button disabled={!valid||!changed||!!working} onClick={()=>run("apply")}>{working==="apply"?<LoaderCircle className="animate-spin"/>:null}{changed?"验证并启用":"正在使用"}</button>
       </div>
       {message&&<output data-error={failed}>{message}</output>}
       {provider.custom&&<button className="model-forget" disabled={!!working} onClick={()=>confirm?run("remove"):ask(true)}>{confirm?"再次点击确认移除":"移除自填密钥"}</button>}
-    </>}
+    </>
     {mobile&&<p>语音 · {!phone?.portable||phone.pcSpeech?"电脑实时语音在线，使用电脑端设置":"手机本地识别与朗读 · 连续对话和语音打断"}</p>}
   </section>
 }

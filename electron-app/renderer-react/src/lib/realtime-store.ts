@@ -40,7 +40,7 @@ export type BackendConfig = {
 
 export type PhoneState = {
   kernel?:import("@/components/companion/task-center").Center
-  pcSpeech?:boolean;portable?:boolean;cloud?:boolean;desktop?:boolean;desktopVoice?:boolean;board?:boolean
+  lan?:boolean;pcSpeech?:boolean;portable?:boolean;cloud?:boolean;desktop?:boolean;desktopVoice?:boolean;board?:boolean
   type: string; text?: string; active?:boolean; voice?:boolean; planner:boolean
   devices: {role:string;name:string;online:boolean}[]
   environment: {soc_c?:number;free_mb?:number;shared:boolean;c3:boolean;activity:boolean}
@@ -292,7 +292,7 @@ class RealtimeStore {
     if(fields.every(key=>Object.is(this.state[key],patch[key])))return
     this.state = { ...this.state, ...patch }
     const flush=()=>{this.paint=0;for(const listener of this.listeners)listener()}
-    if(!document.hidden&&fields.every(k=>k==="messages"||k==="phone")){
+    if(typeof document!=="undefined"&&!document.hidden&&fields.every(k=>k==="messages"||k==="phone")){
       if(!this.paint)this.paint=requestAnimationFrame(flush)
     }else{
       if(this.paint)cancelAnimationFrame(this.paint)
