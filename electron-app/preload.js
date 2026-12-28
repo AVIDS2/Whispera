@@ -53,6 +53,7 @@ contextBridge.exposeInMainWorld("desktopApp", {
   setAssetsRoot: (assetsRoot) => ipcRenderer.invoke("assets:set-root", assetsRoot),
   clearAssetsRoot: () => ipcRenderer.invoke("assets:clear-root"),
   listJarvisSessions: () => ipcRenderer.invoke("jarvis:list-sessions"),
+  modelRequest: input => ipcRenderer.invoke("jarvis:models",input),
   meshStatus: () => ipcRenderer.invoke("jarvis:mesh-status"),
   phoneOpen: () => ipcRenderer.invoke("jarvis:phone-open"),
   meshOpen: () => ipcRenderer.invoke("jarvis:mesh-open"),

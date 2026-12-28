@@ -11,6 +11,7 @@ import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sh
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { JarvisLogo } from "@/components/ui/jarvis-logo"
 import { CharacterSettingsPanel, type CharacterAction, type CharacterSettings } from "@/components/character/character-settings"
+import { ModelPanel } from "@/components/settings/model-panel"
 import { RuntimeSettingsPanel, desktop, engines, modes, type SpeechSettings } from "@/components/settings/runtime-settings"
 import { VolumeControl } from "@/components/settings/audio-controls"
 import { SessionPanel } from "@/components/settings/session-panel"
@@ -90,7 +91,7 @@ export function CompanionView({ runtime, characterSettings, theme, onThemeChange
   const primary = mobile && !isLive ? runtime.mobileLabel??"连接手机" : mobile && !runtime.phoneVoice ? "跨端设备" : runtime.interrupting ? "正在停止" : connecting ? "正在连接" : speaking ? "正在回应" : thinking ? (runtime.phase === "asr" ? "正在识别" : "正在思考") : sleeping ? "唤醒 Jarvis" : listening ? "正在聆听" : "开始语音对话"
   const voiceLabel = interruptible ? "停止回应" : listening ? "进入待机" : primary
   const engine = speech ? engines[speech.engine]?.split(" · ")[0] : null
-  const subtitle = mobile ? !isLive?"打开设备中心":!runtime.phoneVoice?"手机已配对":listening?"轻点关闭麦克风":interruptible?"轻点停止":"轻点开启麦克风" : connecting ? "正在准备语音服务" : interruptible ? "轻点停止" : sleeping ? "轻点唤醒" : [engine, speech && modes[speech.mode]].filter(Boolean).join("  ·  ") || "轻点开启麦克风"
+  const subtitle = mobile ? !isLive?"打开设备中心":!runtime.phoneVoice?"手机已配对":listening?"轻点关闭麦克风":interruptible?"轻点停止":runtime.phone?.portable&&!runtime.phone.desktopVoice?"随身模式 · 单次说话":"轻点开启麦克风" : connecting ? "正在准备语音服务" : interruptible ? "轻点停止" : sleeping ? "轻点唤醒" : [engine, speech && modes[speech.mode]].filter(Boolean).join("  ·  ") || "轻点开启麦克风"
   const latestText = runtime.messages.at(-1)?.text
 
   function show(next: Panel | null) {
@@ -99,7 +100,7 @@ export function CompanionView({ runtime, characterSettings, theme, onThemeChange
   }
   function toggle(next: Panel) { show(next === panel ? null : next) }
   function openSettings(page: Page) {
-    if(mobile)page="character"
+    if(mobile&&page==="sessions")page="runtime"
     setLastPage(page)
     setSettings(page)
   }
@@ -229,7 +230,7 @@ export function CompanionView({ runtime, characterSettings, theme, onThemeChange
               {Object.entries(modes).map(([key,label]) => <button key={key} disabled={working || connecting} onClick={() => changeMode(key)} aria-pressed={speech.mode === key}>{label}</button>)}
             </div>}
             <VolumeControl />
-            <button className="quick-row" onClick={() => openSettings("runtime")}><Headphones/>{mobile?"角色与外观":"声音与麦克风"}<span>{engine}</span><ChevronRight/></button>
+            <button className="quick-row" onClick={() => openSettings("runtime")}><Headphones/>{mobile?"模型与语音":"声音与麦克风"}<span>{engine}</span><ChevronRight/></button>
             <div className="quick-row"><MousePointer2/>跟随指针<Switch aria-label="跟随指针" checked={follow} onCheckedChange={on => onUpdateCharacterSettings(on ? { followPointer:true, paused:false, manualHold:false } : { followPointer:false })}/></div>
             <div className="quick-tray">
               <button onClick={() => openSettings("character")}><Sparkles/>角色</button>
@@ -273,11 +274,11 @@ export function CompanionView({ runtime, characterSettings, theme, onThemeChange
       <SheetContent side="right" className="companion-pane app-no-drag">
         <SheetHeader className="pane-header"><SheetTitle className="flex items-center gap-2"><Settings2 className="size-4"/>设置</SheetTitle></SheetHeader>
         <Tabs value={settings ?? lastPage} onValueChange={page => openSettings(page as Page)} className="pane-tabs min-h-0 flex-1 gap-0">
-          <TabsList className="pane-nav">{links.filter(([key])=>!mobile||key==="character").map(([key, title, Icon]) => <TabsTrigger key={key} value={key}><Icon/>{title}</TabsTrigger>)}</TabsList>
+          <TabsList className="pane-nav">{links.filter(([key])=>!mobile||key!=="sessions").map(([key, title, Icon]) => <TabsTrigger key={key} value={key}><Icon/>{title}</TabsTrigger>)}</TabsList>
           <TabsContent value="character" className="pane-page">
             <CharacterSettingsPanel settings={characterSettings} onSettingsChange={onUpdateCharacterSettings} onAction={onTriggerCharacterAction}/>
           </TabsContent>
-          <TabsContent value="runtime" className="pane-page"><RuntimeSettingsPanel/></TabsContent>
+          <TabsContent value="runtime" className="pane-page"><ModelPanel/>{!mobile&&<RuntimeSettingsPanel/>}</TabsContent>
           <TabsContent value="sessions" className="pane-page"><SessionPanel/></TabsContent>
         </Tabs>
       </SheetContent>

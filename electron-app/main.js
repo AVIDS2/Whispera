@@ -1840,6 +1840,23 @@ app.whenReady().then(() => {
 
     showMainWindow();
   });
+  ipcMain.handle("jarvis:models", (event, input) => {
+    if (event.sender !== mainWindow?.webContents || event.senderFrame !== event.sender.mainFrame ||
+        JARVIS_WEB_URL || !event.sender.getURL().startsWith("file:") ||
+        !["models","test","apply","remove"].includes(input?.type)) return {ok:false};
+    const dir = path.resolve(REPO_ROOT,"../jarvis");
+    const script = path.join(dir,"agent-bridge/model-hub.mjs");
+    const options = fs.existsSync(path.join(dir,".env")) ? ["--env-file=.env"] : [];
+    return new Promise(resolve => {
+      const proc = execFile("node",[...options,script],{cwd:dir,timeout:30000,windowsHide:true},
+        (error,stdout)=>{
+          if(!error)try{return resolve(JSON.parse(stdout))}catch{}
+          resolve({ok:false});
+        });
+      proc.stdin.on("error",()=>{});
+      proc.stdin.end(JSON.stringify({scope:"desktop",id:"desktop",m:input})+"\n");
+    });
+  });
   ipcMain.handle("jarvis:mesh-status", async (event) => {
     if (event.sender !== mainWindow?.webContents || JARVIS_WEB_URL ||
         process.env.JARVIS_MESH_DISABLED === "1") return null;

@@ -25,18 +25,19 @@ export function PhonePanel(){
     <div className="quick-tray">{tabs.map(x=><button key={x} aria-pressed={x===tab} onClick={()=>setTab(x)}>{x}</button>)}</div>
     {tab==="设备"&&<>
       <div className="mesh-grid">{s.devices.map((d,i)=><div key={i} data-online={d.online}><strong>{d.name}</strong><span><i/>{d.online?"在线":"离线"}</span></div>)}</div>
-      <p>X3 芯片 {e?.soc_c??"—"} °C　·　可用 {e?.free_mb??"—"} MiB</p>
-      <p>ESP32-C3 {e?.c3?"在线":"未连接"}　·　{phoneVoice?"语音已授权":"仅授权任务"}</p>
+      {s.portable&&<p>{s.cloud?"随身服务 · VPS":"随身服务正在连接"}<br/>{s.desktopVoice?"语音 · 电脑实时模式":"语音 · 手机单次识别"}</p>}
+      {(!s.portable||s.board)&&<><p>X3 芯片 {e?.soc_c??"—"} °C　·　可用 {e?.free_mb??"—"} MiB</p>
+      <p>ESP32-C3 {e?.c3?"在线":"未连接"}　·　{phoneVoice?"语音已授权":"仅授权任务"}</p></>}
       <button onClick={()=>native("pause")}>暂停后台连接</button>
       <button onClick={()=>confirm?phoneSend("logout"):setConfirm(true)}>{confirm?"确认解除配对":"解除配对"}</button></>}
     {tab==="任务"&&<>
-      <button className="phone-primary" onClick={()=>phoneSend("sample")}>提交示例统计</button>
+      <button className="phone-primary" disabled={s.portable&&!s.board} onClick={()=>phoneSend("sample")}>{s.portable&&!s.board?"等待 X3 上线":"提交示例统计"}</button>
       {!s.tasks.length&&<p>由电脑执行，X3 核验，VPS 确认摘要。</p>}
       {s.tasks.map((t,i)=><details key={i}><summary>{t.name} · {t.witnessed?"已回执":t.state==="done"?"已核验":"处理中"}</summary>
         <pre>{JSON.stringify(t.result,null,2)}</pre></details>)}</>}
-    {tab==="记忆"&&(e?.shared?<><input value={note} maxLength={240} placeholder="添加一条共享记忆" onChange={x=>{setNote(x.target.value);setSent(false)}}/>
+    {tab==="记忆"&&(e?.shared?<><input value={note} maxLength={240} placeholder={s.portable?"添加随身记忆":"添加一条共享记忆"} onChange={x=>{setNote(x.target.value);setSent(false)}}/>
       {[0,1].map(m=><button key={m} disabled={sent||!note.trim()} onClick={()=>{phoneSend("save",{text:note.trim(),minutes:m});setSent(true);setTimeout(()=>setSent(false),2000)}}>{m?"1 分钟后提醒":"保存"}</button>)}
       {s.alerts.map(x=><p key={x.id}>{x.text}<button onClick={()=>phoneSend("ack",{id:x.id})}>确认</button></p>)}
-      {s.notes.map(x=><p key={x.id}>{x.text}{x.mine&&<button onClick={()=>phoneSend("forget",{id:x.id,revision:x.revision})}>删除</button>}</p>)}</>:<p>请在电脑跨端控制台授权共享记忆。</p>)}
+      {s.notes.map(x=><p key={x.id}>{x.text}{x.mine&&<button onClick={()=>phoneSend("forget",{id:x.id,revision:x.revision})}>删除</button>}</p>)}</>:<p>请检查随身服务连接及配对时的记忆授权。</p>)}
   </div>
 }

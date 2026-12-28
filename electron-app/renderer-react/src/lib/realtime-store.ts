@@ -39,6 +39,7 @@ export type BackendConfig = {
 }
 
 export type PhoneState = {
+  portable?:boolean;cloud?:boolean;desktop?:boolean;desktopVoice?:boolean;board?:boolean
   type: string; text?: string; active?:boolean; voice?:boolean; planner:boolean
   devices: {role:string;name:string;online:boolean}[]
   environment: {soc_c?:number;free_mb?:number;shared:boolean;c3:boolean;activity:boolean}
@@ -539,8 +540,9 @@ class RealtimeStore {
     const idle=this.state.micReady?"listening":"idle"
     switch(event.type){
       case "connecting": this.update({mobileLabel:"正在连接",phoneVoice:event.voice,connection:"connecting"});break
+      case "model.result": window.dispatchEvent(new CustomEvent("model.result",{detail:event}));break
       case "state": this.update({phone:event}); break
-      case "paired": this.update({connection:"live",mobileLabel:"已连接",phoneVoice:event.voice,serviceReady:true,error:""}); native("volume",String(this.state.volume));break
+      case "paired": this.update({connection:"live",mobileLabel:event.portable&&!event.desktop?"随身在线":"已连接",phoneVoice:event.voice,serviceReady:true,...(!this.state.serviceReady?{error:""}:{})}); native("volume",String(this.state.volume));break
       case "offline": case "revoked": case "paused":
         this.currentAssistantId=null
         this.update({mobileLabel:event.type==="revoked"?"连接手机":event.type==="offline"?"正在重连":"已暂停",phase:"idle",micReady:false,serviceReady:false,connection:"offline",
