@@ -1,5 +1,5 @@
 import {TaskCenter} from "./task-center"
-import {useState} from "react"
+import {useEffect,useState} from "react"
 import {QrCode} from "lucide-react"
 import {native,phoneSend,useRealtimeStore} from "@/lib/realtime-store"
 
@@ -10,6 +10,11 @@ export function PhonePanel(){
   const [confirm,setConfirm]=useState(false)
   const [sent,setSent]=useState(false)
   const [tab,setTab]=useState("设备")
+  useEffect(()=>{
+    const visit=(e:Event)=>setTab((e as CustomEvent<string>).detail)
+    window.addEventListener("jarvis-visit",visit)
+    return ()=>window.removeEventListener("jarvis-visit",visit)
+  },[])
   const e=s?.environment
   if(!serviceReady||!s)return <div className="phone-page">
     <strong>{label}</strong>

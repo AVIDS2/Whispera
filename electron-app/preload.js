@@ -54,6 +54,16 @@ contextBridge.exposeInMainWorld("desktopApp", {
   clearAssetsRoot: () => ipcRenderer.invoke("assets:clear-root"),
   listJarvisSessions: () => ipcRenderer.invoke("jarvis:list-sessions"),
   modelRequest: input => ipcRenderer.invoke("jarvis:models",input),
+  onActivity: callback=>{
+    const update=(_,jobs)=>callback(jobs)
+    ipcRenderer.on("jarvis:activity",update)
+    return ()=>ipcRenderer.removeListener("jarvis:activity",update)
+  },
+  onNotice: callback=>{
+    const notify=(_,data)=>callback(data)
+    ipcRenderer.on("jarvis:notice",notify)
+    return ()=>ipcRenderer.removeListener("jarvis:notice",notify)
+  },
   kernel: (request) => ipcRenderer.invoke("jarvis:kernel", request),
   meshStatus: () => ipcRenderer.invoke("jarvis:mesh-status"),
   phoneOpen: () => ipcRenderer.invoke("jarvis:phone-open"),

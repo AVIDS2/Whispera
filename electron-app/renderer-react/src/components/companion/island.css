@@ -247,7 +247,7 @@
  .handset .island-wave{display:none}
  .handset .mesh-indicator{white-space:nowrap}
  .handset .island-page{min-height:0}
- .companion-pane[data-slot=sheet-content][data-side=right]{width:100vw;max-width:100vw;right:0}
+ .companion-pane[data-slot=sheet-content][data-side=right]{width:calc(100vw - 16px);max-width:100vw;inset:8px}
 }
 .handset .phone-page .mesh-grid{grid-template-columns:1fr 1fr}
 .handset .phone-page .mesh-grid strong{max-width:100%;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
@@ -297,3 +297,37 @@
   .phone-page>.mesh-grid,.phone-page>.task-center{animation:island-arrive .22s var(--curve)}
 }
 @media(prefers-reduced-motion:reduce){.voice-island::before{transition:none!important}}
+
+/* Keep the hit area stationary while the rim and recording indicator move. */
+.companion-shell .voice-main[data-hold=true]:active{transform:none!important}
+.companion-shell .voice-core{position:relative}
+.companion-shell .voice-main .voice-core .hold-clock{
+  position:absolute;inset:-4px;width:calc(100% + 8px);height:calc(100% + 8px);
+  transform:rotate(-90deg);pointer-events:none;fill:none;stroke:var(--record);stroke-width:2;
+  stroke-linecap:round;stroke-dasharray:1;animation:hold-remains 20s linear forwards;
+}
+@keyframes hold-remains{to{stroke-dashoffset:1}}
+.companion-shell{--record:#0b9c78}
+.dark .companion-shell{--record:#61e7bd}
+.companion-shell[data-capture=cancel]{--record:#ff6573}
+.companion-shell .island-bar{
+  border-radius:36px;box-shadow:inset 0 1px 0 #ffffff12,inset 0 0 0 1px var(--line);
+  background:linear-gradient(118deg,#ffffff07,transparent 63%);
+  transition:box-shadow .26s var(--curve),background-color .24s;
+}
+.voice-island[data-open=true] .island-bar{box-shadow:inset 0 1px 0 var(--line);border-radius:0 0 32px 32px}
+.companion-shell:not([data-capture=idle]) .island-bar{
+  box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--record) 46%,transparent),0 6px 30px color-mix(in srgb,var(--record) 10%,transparent);
+  background-color:color-mix(in srgb,var(--record) 7%,transparent);
+}
+.companion-shell:not([data-capture=idle]) .island-wave{color:var(--record)}
+.companion-shell:not([data-capture=idle]) .island-wave i{transition:transform 70ms linear}
+.companion-shell:not([data-capture=idle]) .voice-core{transform:scale(.94);box-shadow:none}
+.companion-shell:not([data-capture=idle]) .voice-label small{font-variant-numeric:tabular-nums}
+.companion-shell[data-capture=cancel] .voice-core{background:#ed4759}
+.voice-main[data-hold=true]:focus-visible{outline:2px solid var(--tint);outline-offset:3px}
+.companion-shell .island-round:active{transform:scale(.88)}
+.companion-shell .island-round[aria-expanded=true]{color:var(--tint)}
+.companion-shell .quick-row:hover{background:var(--well)}
+.companion-shell .island-quick .quick-tray button{border-radius:14px;height:40px}
+@media(prefers-reduced-motion:reduce){.companion-shell .hold-clock{display:none}}

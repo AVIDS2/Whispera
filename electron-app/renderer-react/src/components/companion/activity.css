@@ -1,0 +1,11 @@
+.island-activity{display:flex;align-items:center;position:absolute;left:6%;width:88%;bottom:calc(100% + 9px);padding:4px 6px;border-radius:24px;color:var(--ink);background:var(--glass);box-shadow:0 4px 18px #0002,inset 0 0 0 1px var(--line);transition:opacity .18s,transform .25s var(--curve);animation:arrive .25s var(--curve)}
+.island-activity[data-off=true]{pointer-events:none;opacity:0;transform:translateY(12px) scale(.94)}
+.island-activity button{position:relative;display:flex;align-items:center;gap:6px;min-height:36px;padding:0 8px;font-size:12px;border-radius:18px;background:transparent;color:inherit}
+.island-activity button:first-child{flex:1;min-width:0;animation:arrive .24s var(--curve)}
+.island-activity button:hover{background:color-mix(in srgb,currentColor 7%,transparent)}
+.island-activity svg{width:15px;height:15px;flex-shrink:0}
+.island-activity span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.island-activity b{white-space:nowrap;font-weight:600}
+.island-activity i{position:absolute;bottom:0;left:12px;background:currentColor;height:2px;width:90%;transform-origin:left;transition:transform .25s}
+@keyframes arrive{from{transform:translateY(7px) scale(.97);opacity:0}}
+@media(prefers-reduced-motion:reduce){.island-activity,.island-activity button:first-child,.island-activity i{animation:none;transition:none}}

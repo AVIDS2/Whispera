@@ -10,9 +10,10 @@ type Result={files?:Doc[];hits?:Hit[];prefs?:Prefs;used?:number;error?:string;pr
 const size=(n:number)=>n>1048575?(n/1048576).toFixed(1)+" MB":Math.ceil(n/1024)+" KB"
 const pad=(n:number)=>String(n).padStart(2,"0")
 
-function call(packet:Record<string,unknown>):Promise<Result>{
+let pending=Promise.resolve()
+export function call(packet:Record<string,unknown>):Promise<Result>{
   if(!mobile)return window.desktopApp!.kernel!(packet) as Promise<Result>
-  return new Promise((resolve,reject)=>{
+  const task=pending.then(()=>new Promise<Result>((resolve,reject)=>{
     const reply=(event:Event)=>{
       const data=(event as CustomEvent<Result>).detail
       if(data.nonce!==packet.nonce)return
@@ -22,7 +23,9 @@ function call(packet:Record<string,unknown>):Promise<Result>{
     const timer=setTimeout(()=>{close();reject(Error("timeout"))},120000)
     window.addEventListener("drive.reply",reply)
     native("drive",JSON.stringify(packet))
-  })
+  }))
+  pending=task.then(()=>{},()=>{})
+  return task
 }
 
 export function Workbench({device,project,canCode,canRead,onTask}:{device?:string;project?:string;canCode:boolean;canRead:boolean;onTask:()=>void}){

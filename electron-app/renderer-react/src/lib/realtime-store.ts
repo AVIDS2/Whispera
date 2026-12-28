@@ -106,6 +106,8 @@ export type MeshInfo = {
   checked?: number
 }
 type DesktopApp = {
+  onActivity?: (callback:(jobs:import("@/components/companion/task-center").Center["jobs"])=>void)=>()=>void
+  onNotice?: (callback:(data:{body:string;id:string})=>void)=>()=>void
   kernel?: (request:Record<string,unknown>) => Promise<import("@/components/companion/task-center").Reply|null>
   meshStatus?: () => Promise<MeshInfo | null>
   phoneOpen?: () => Promise<void>
@@ -632,11 +634,19 @@ class RealtimeStore {
         errorCode: null,
         errorRecoverable: false,
       })
+      // The desktop bridge can start after the first history request.
+      let retryHistory = !sessionsResult
       this.servicesUnsubscribe = desktop?.onVoiceServicesEvent?.((event) => {
         if (event.type === "process.output" || event.type === "warmup.begin") {
           this.update({ serviceReady: false })
         }
-        if (event.type === "warmup.completed") this.update({ serviceReady: true })
+        if (event.type === "warmup.completed") {
+          this.update({ serviceReady: true })
+          if (retryHistory && !this.state.sessionsLoading) {
+            retryHistory = false
+            if (!this.state.sessions.length) void this.loadSessions()
+          }
+        }
       }) ?? null
     })().catch((error) => {
       this.update({ connection: "error", error: String(error instanceof Error ? error.message : error) })
@@ -706,12 +716,15 @@ class RealtimeStore {
     this.duckPlayback(this.ducked)
   }
 
+  // A small history for the island meter. Never keep PCM after release.
+  readonly inputLevels = new Float32Array(7)
   private heldAudio: {frames:ArrayBuffer[];size:number;released:boolean;cancelled:boolean}|null=null
   private holdStarting=false
   async beginHold(){
     if(mobile){native("ptt","start");return}
     if(this.holdStarting||this.heldAudio)return
     const hold={frames:[] as ArrayBuffer[],size:0,released:false,cancelled:false}
+    this.inputLevels.fill(0)
     this.heldAudio=hold
     this.holdStarting=true
     try{
@@ -770,7 +783,16 @@ class RealtimeStore {
       if(this.micContext!==context)return
       if(this.heldAudio){
         const hold=this.heldAudio
-        if(!hold.released&&hold.size<=640000){hold.frames.push(buffer.slice(0));hold.size+=buffer.byteLength}
+        if(!hold.released&&hold.size<=640000){
+          hold.frames.push(buffer.slice(0))
+          hold.size+=buffer.byteLength
+          const pcm=new Int16Array(buffer)
+          let energy=0
+          for(let i=0;i<pcm.length;i++)energy+=pcm[i]*pcm[i]
+          const rms=Math.sqrt(energy/Math.max(1,pcm.length))/32768
+          this.inputLevels.copyWithin(0,1)
+          this.inputLevels[6]=Math.min(1,Math.log1p(rms*90)/3)
+        }
         return
       }
       if(this.ws?.readyState===WebSocket.OPEN)this.ws.send(buffer)

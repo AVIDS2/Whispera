@@ -1,0 +1,42 @@
+.life{padding:10px 5px 16px;border-bottom:1px solid var(--line);font-size:13px;color:var(--ink);line-height:1.5}
+.life-title,.life form,.life-tools,.life-ex,.life label{display:flex;align-items:center;gap:8px}
+.life-title{font-size:15px;margin-bottom:10px}
+.life-title>svg,.life article svg{color:var(--tint)}
+.life-title strong,.life summary svg{margin-right:auto}
+.life .life-tabs{display:flex;gap:4px;padding:4px;border-radius:20px;background:var(--well)}
+.life .life-tabs button{flex:1;min-width:0;background:none;color:var(--muted)}
+.life .life-tabs [aria-pressed=true]{background:var(--active);color:var(--ink);box-shadow:0 1px 4px #1111}
+.life fieldset{padding:0;border:0;min-width:0;animation:island-arrive .21s var(--curve)}
+.life button{background:var(--well);color:var(--ink);gap:5px;padding:6px 11px;min-height:31px;border-radius:16px;font-size:12px}
+.life button:hover{color:var(--tint);background:var(--active)}
+.life form button{color:var(--glass);background:var(--ink)}
+.life form input{flex:1;width:0}
+.life p,.life [role=status]{font-size:12px;color:var(--muted);overflow-wrap:anywhere;margin:9px 0}
+.life [role=status]:not(:empty){color:var(--tint)}
+.life input:not([type=checkbox]),.life textarea{display:block;min-width:0;width:100%;font:inherit;resize:vertical;padding:10px 12px;border:1px solid var(--line);border-radius:13px;background:var(--well);color:inherit;margin:7px 0}
+.life input[type=checkbox]{width:16px;height:16px;accent-color:var(--tint)}
+.life label,.life details{padding:9px 0}
+.life article{overflow-wrap:anywhere}
+.life article p{margin:4px 0}
+.life .life-tools,.life .life-ex{flex-wrap:wrap;gap:6px;margin:8px 0}
+.life summary{list-style:none;display:flex;align-items:center;justify-content:space-between;cursor:pointer}
+.life summary svg{margin:0;transition:transform .25s var(--curve)}
+.life details[open] summary svg{transform:rotate(180deg)}
+.life details[open]>:not(summary){animation:island-arrive .2s var(--curve)}
+@media(max-width:390px){.life .life-tabs button{padding-inline:5px}}
+@media(prefers-reduced-motion:reduce){.life *{animation:none!important;transition:none!important}}
+
+.life label{cursor:pointer;justify-content:space-between;min-height:44px;border-bottom:1px solid var(--line)}
+.life label input[type=checkbox]{appearance:none;order:2;flex:0 0 36px;border:0;border-radius:99px;width:36px;height:22px;padding:3px;margin:0;background:color-mix(in srgb,currentColor 19%,transparent);cursor:pointer;transition:background .18s}
+.life label input[type=checkbox]::after{content:"";width:16px;height:16px;display:block;background:#fff;border-radius:50%;box-shadow:0 1px 3px #0003;transition:transform .24s var(--curve)}
+.life label input:checked{background:#2cab70}
+.life label input:checked::after{transform:translateX(14px)}
+.life .life-create{margin:10px 0;padding:10px 12px;border-radius:16px;background:var(--well)}
+.life .life-schedule{display:block}
+.life .life-schedule input[type=date],.life .life-schedule input[type=time],.life .life-schedule select{width:auto;flex:1;min-width:90px;min-height:38px;padding:6px;background:var(--well);border-radius:10px;color:inherit}
+.life .life-schedule select option{background:var(--glass)}
+.life .life-tabs button{transition:color .16s,background .18s}
+.mesh-panel:has(.life)>.mesh-grid{display:none}
+.life [role=status]:empty{margin:0}
+.life button:active{transform:scale(.97)}
+@media(prefers-reduced-motion:reduce){.life input::after{transition:none!important}}

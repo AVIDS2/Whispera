@@ -1831,6 +1831,9 @@ app.whenReady().then(() => {
 
   createWindow();
   createTray();
+  const personal = JARVIS_WEB_URL ? null : require("./personal.cjs").createPersonal(
+    path.resolve(REPO_ROOT,"../jarvis"),()=>mainWindow)
+
 
   app.on("activate", () => {
     if (!mainWindow || mainWindow.isDestroyed()) {
@@ -1860,6 +1863,9 @@ app.whenReady().then(() => {
   ipcMain.handle("jarvis:kernel", async (event, input) => {
     if (event.sender !== mainWindow?.webContents || event.senderFrame !== mainWindow.webContents.mainFrame ||
         JARVIS_WEB_URL || !event.sender.getURL().startsWith("file:")) return null;
+    if(input?.op==="personal"&&personal){
+      try{return await personal(input)}catch{return {error:"本机助手暂不可用"}}
+    }
     if(input?.op==="tools"){
       const id=getJarvisSessionId();
       if(!id)return {error:"请先打开桌面对话"};

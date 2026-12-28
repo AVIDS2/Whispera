@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react"
 import { Check, ChevronRight, CirclePlay, Clock3, Cpu, Layers3, LoaderCircle, LockKeyhole, Search, Smartphone } from "lucide-react"
 import { native, phoneSend, useRealtimeStore } from "@/lib/realtime-store"
 import "./task-center.css"
+import {LifePanel} from "./life-panel"
 import {Workbench} from "./workbench"
 
 type Plugin={key:string;name:string;sites:string;hint:string;enabled:boolean;locked:boolean;confirm:boolean}
@@ -17,6 +18,11 @@ const names:Record<string,string>={read:"读取文件",write:"写入文件",ls:"
 
 export function TaskCenter({phone,page,onTasks}:{phone?:Center;page?:"任务"|"插件"|"工作台";onTasks?:()=>void}){
   const [tab,setTab]=useState("任务")
+  useEffect(()=>{
+    const visit=(e:Event)=>setTab((e as CustomEvent<string>).detail)
+    window.addEventListener("jarvis-visit",visit)
+    return ()=>window.removeEventListener("jarvis-visit",visit)
+  },[])
   const view=page??tab
   const desktop=!page
   const [data,setData]=useState<Reply>()
@@ -76,7 +82,8 @@ export function TaskCenter({phone,page,onTasks}:{phone?:Center;page?:"任务"|"�
       onChange={e=>{setDevice(e.target.value);setData(undefined);setArg("")}}>
       {data.devices.map(d=><option key={d}>{d}</option>)}</select>}
     {error&&<div role="alert">{error}</div>}
-    {!center&&view!=="本机"&&!error&&<div className="tc-note">{busy?"正在连接随身服务…":desktop?"在设备中心配对手机并开启随身模式，即可共享任务。":"请检查 VPS 连接和服务版本。"}</div>}
+    {!center&&view!=="本机"&&view!=="工作台"&&!error&&<div className="tc-note">{busy?"正在连接随身服务…":desktop?"在设备中心配对手机并开启随身模式，即可共享任务。":"请检查 VPS 连接和服务版本。"}</div>}
+    {view==="工作台"&&<LifePanel key={data?.device??"local"} device={data?.device} paired={!!center}/>}
     {center&&view==="工作台"&&<Workbench key={data?.device??"phone"} device={data?.device} project={data?.project}
       canCode={options.some(p=>p.key==="code")} canRead={options.some(p=>p.key==="library")}
       onTask={()=>{setTab("任务");onTasks?.()}}/>}
@@ -108,7 +115,8 @@ export function TaskCenter({phone,page,onTasks}:{phone?:Center;page?:"任务"|"�
             setCopied(j.id);window.setTimeout(()=>setCopied(""),1800)
           }catch{setError("请长按结果选择文字")}
         }}>{copied===j.id?"已复制":"复制结果"}</button>}
-        {j.state==="confirm"&&<button disabled={busy} onClick={()=>dispatch("approve",{id:j.id})}>确认执行</button>}
+        {j.state==="confirm"&&j.kind==="app"&&(desktop?<div className="tc-note">请在已配对手机的任务页核对</div>:<button disabled={busy} onClick={()=>native("reviewApp",JSON.stringify({id:j.id,arg:j.arg}))}>核对应用和步骤</button>)}
+        {j.state==="confirm"&&j.kind!=="app"&&<button disabled={busy} onClick={()=>dispatch("approve",{id:j.id})}>确认执行</button>}
         {["confirm","queued","running"].includes(j.state)&&<button disabled={busy} onClick={()=>dispatch("cancel",{id:j.id})}>取消</button>}
         {["failed","partial","cancelled"].includes(j.state)&&<button disabled={busy} onClick={()=>dispatch("retry",{id:j.id})}>重新运行</button>}
       </article>)}
@@ -122,7 +130,7 @@ export function TaskCenter({phone,page,onTasks}:{phone?:Center;page?:"任务"|"�
         <button role="switch" aria-label={names[t.name]??t.name} aria-checked={t.active} disabled={busy}
           onClick={()=>dispatch("tools",{switchTool:t.name,enabled:!t.active})}/></div>):
       plugins.filter(p=>matches(p.name+p.key+p.sites.split(" ").map(v=>sites[v]).join(""))).map(p=>{
-        const fixed=desktop&&p.key==="phone"
+        const fixed=desktop&&["phone","app"].includes(p.key)
         return <div className="tc-row" key={p.key}><div>{p.name}
           <div className="tc-note">{p.locked?(p.key==="autoweek"?"需要共享记忆和周报交付权限":"配对时未授权"):fixed?"请在手机上切换":p.key==="phone"?"共享电量和可用存储":p.sites.split(" ").map(v=>sites[v]).join(" · ")+(p.confirm?" · 需确认":"")}</div></div>
           {p.locked?<LockKeyhole/>:fixed?<Smartphone/>:<button role="switch" aria-label={p.name} aria-checked={p.enabled} disabled={busy}
