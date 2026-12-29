@@ -41,7 +41,11 @@ export type BackendConfig = {
   assistantName: string
 }
 
+type Center=import("@/components/companion/task-center").Center
+type Flow=import("@/components/companion/shared-thread").Flow
+type Turn=Flow["turns"][number]
 export type PhoneState = {
+  page?:Flow
   kernel?:import("@/components/companion/task-center").Center
   lan?:boolean;pcSpeech?:boolean;portable?:boolean;cloud?:boolean;desktop?:boolean;desktopVoice?:boolean;board?:boolean
   type: string; text?: string; active?:boolean; voice?:boolean; planner:boolean
@@ -61,6 +65,11 @@ export const mobile = typeof window !== "undefined" && typeof window.device?.act
 export const native = (key:string,data="") => window.device?.action(key,data)
 export const phoneSend = (type:string,data:object={}) => native("send",JSON.stringify({type,...data}))
 export type RuntimeState = {
+  routes?:Record<string,string>
+  sharedDevice?:string
+  center?:Center
+  before?:number|null
+  reconnecting?:boolean
   phone?:PhoneState
   phoneVoice?:boolean
   mobileLabel?:string
@@ -259,6 +268,94 @@ function resamplePcm(samples: Float32Array, inputRate: number, outputRate: numbe
 class RealtimeStore {
   private state: RuntimeState = initialState
   private listeners = new Set<() => void>()
+  private unfollow?:()=>void
+  private archive:Turn[]=[]
+  private get route(){
+    return this.state.routes?.[this.state.sharedDevice??""]||this.state.sessionId
+  }
+  private syncCenter(center:Center){
+    const prior=this.state.center?.flow,flow=center.flow
+    if(this.archive.length&&prior&&flow)this.archive=[...new Map([...this.archive,...prior.turns].map(t=>[t.seq,t])).values()]
+    if(!flow||prior?.generation!==flow.generation||!flow.turns.length)this.archive=[]
+    this.update({center,reconnecting:false,before:this.archive.length?this.state.before:flow?.before})
+    if(!flow){this.update({messages:[]});return}
+    this.paintConversation()
+  }
+  private paintConversation(){
+    const flow=this.state.center?.flow
+    if(!flow||this.responseActive||this.currentAssistantId||["asr","thinking"].includes(this.state.phase))return
+    const messages:ConversationMessage[]=[]
+    const ordered=new Map([...this.archive,...flow.turns].map(t=>[t.seq,t]))
+    for(const t of ordered.values()){
+      const createdAt=(t.stamp??0)*1000
+      const live=t.phase==="running"||t.phase==="queued"
+      const status=t.phase==="queued"?"等待上一轮结束":t.phase==="running"?"正在处理…":t.phase==="interrupted"?"已停止":"本轮未完成"
+      messages.push({id:"shared-"+t.id+"-q",role:"user",text:t.question,createdAt})
+      messages.push({id:"shared-"+t.id+"-a",role:"assistant",text:t.answer||status,createdAt,
+        streaming:live,error:t.phase==="failed"})
+    }
+    this.update({messages})
+  }
+  private addPage(page?:Flow){
+    const flow=this.state.center?.flow
+    if(!page||!flow||page.generation!==flow.generation||!this.state.before||
+      page.turns.some(t=>t.seq>=this.state.before!))return
+    this.archive=[...new Map([...page.turns,...this.archive,...flow.turns].map(t=>[t.seq,t])).values()]
+    this.update({before:page.before})
+    this.paintConversation()
+  }
+  async chatAction(op:string,fields:Record<string,unknown>={}){
+    if(mobile){phoneSend("kernel",{op,...fields});return}
+    const device=this.state.sharedDevice
+    if(!device)return
+    const reply=await window.desktopApp?.kernel?.({op,device,...fields}).catch(()=>null)
+    if(device!==this.state.sharedDevice)return
+    if(reply?.page)this.addPage(reply.page)
+    else if(!reply?.kernel)this.update({error:reply?.error||"请求未完成，请检查连接和授权"})
+  }
+  private async discover(initial=false){
+    const desktop=window.desktopApp
+    if(!desktop?.kernel||!desktop.followKernel)return
+    const result=await desktop.kernel({op:"routes"}).catch(()=>null)
+    const routes=result?.routes
+    if(!routes)return
+    const labels=Object.keys(routes)
+    const current=this.state.sharedDevice
+    if(current&&this.state.routes?.[current]!==routes[current]){
+      this.unfollow?.()
+      this.update({center:undefined,messages:[],before:null,reconnecting:true})
+      await this.chooseDevice("",false)
+    }
+    this.update({routes})
+    if(!current&&localStorage.getItem("qilo-private")!=="yes"){
+      const saved=localStorage.getItem("qilo-main-pair")||""
+      const target=labels.find(label=>routes[label]===saved)??(labels.length===1?labels[0]:"")
+      if(target&&(initial||(!this.state.messages.length&&!this.state.micReady)))await this.chooseDevice(target,false)
+    }
+  }
+  async chooseDevice(device:string,explicit=true){
+    if(this.responseActive||this.state.phase==="asr"||this.state.phase==="thinking")return false
+    const route=this.state.routes?.[device]
+    if(device&&!route)return false
+    if(explicit){
+      localStorage.setItem("qilo-private",device?"no":"yes")
+      if(route)localStorage.setItem("qilo-main-pair",route)
+    }
+    const connected=this.ws?.readyState===WebSocket.OPEN,mic=Boolean(this.micStream)
+    await this.closeSocketForSession()
+    this.unfollow?.()
+    this.archive=[]
+    this.stopPlayback()
+    this.resetConversationState(this.state.sessionId)
+    this.update({sharedDevice:device,center:undefined,before:null,reconnecting:!!device})
+    if(device)this.unfollow=window.desktopApp?.followKernel?.(device,center=>{
+      if(this.state.sharedDevice!==device)return
+      if(center)this.syncCenter(center)
+      else this.update({reconnecting:true})
+    })
+    if(connected)await this.connect(mic)
+    return true
+  }
   private bootstrapPromise: Promise<void> | null = null
   private ws: WebSocket | null = null
   private micStream: MediaStream | null = null
@@ -398,6 +495,7 @@ class RealtimeStore {
     this.responseActive = false
     this.currentAssistantId = null
     this.activeAssistantRequestId = null
+    queueMicrotask(()=>this.paintConversation())
   }
 
   private settleUserError(message: string) {
@@ -535,6 +633,7 @@ class RealtimeStore {
   async selectSession(sessionId: string) {
     const normalized = String(sessionId || "").trim()
     if (!/^jarvis-[A-Za-z0-9._-]+$/.test(normalized)) return false
+    if(this.state.sharedDevice&&!await this.chooseDevice(""))return false
     if (normalized === this.state.sessionId) return true
     const wasConnected = this.ws?.readyState === WebSocket.OPEN
     const withMicrophone = Boolean(this.micStream)
@@ -582,22 +681,14 @@ class RealtimeStore {
       case "speech.result": window.dispatchEvent(new CustomEvent("speech.result",{detail:event}));break;
       case "model.result": window.dispatchEvent(new CustomEvent("model.result",{detail:event}));break
       case "drive.reply":window.dispatchEvent(new CustomEvent("drive.reply",{detail:event}));break
+      case "history":this.addPage(event.page);break
       case "state":{
         const signature=JSON.stringify(event)
         if(signature!==this.phoneSignature){
           this.phoneSignature=signature
-          const shared=event.kernel?.flow
-          // The server owns completed portable turns. Never replace active ASR or wake TTS on replay.
-          if(shared&&!event.pcSpeech&&!this.currentUserId&&!this.currentAssistantId&&
-              !shared.turns.some(t=>["queued","running"].includes(t.phase))){
-            const messages:ConversationMessage[]=[]
-            for(const t of shared.turns){
-              const createdAt=(t.stamp??0)*1000
-              messages.push({id:"shared-"+t.id+"-q",role:"user",text:t.question,createdAt})
-              messages.push({id:"shared-"+t.id+"-a",role:"assistant",text:t.answer||"本轮未完成，请核对任务记录",createdAt,error:t.phase!=="done"})
-            }
-            this.update({phone:event,messages})
-          }else this.update({phone:event})
+          this.update({phone:event})
+          if(event.kernel?.flow)this.syncCenter(event.kernel)
+          else if(this.state.center)this.update({center:undefined,messages:[],before:null})
         }
         break
       }
@@ -606,7 +697,7 @@ class RealtimeStore {
         this.currentAssistantId=null
         this.phoneSignature=""
         this.update({mobileLabel:event.type==="revoked"?"连接手机":event.type==="offline"?"正在重连":"已暂停",phase:"idle",phonePreparing:"",micReady:false,serviceReady:false,connection:"offline",
-          ...(event.type==="revoked"?{messages:[],phone:undefined,phoneVoice:false}:{})});break
+          ...(event.type==="revoked"?{messages:[],phone:undefined,phoneVoice:false,center:undefined,before:null}:{})});break
       case "asr.discard":
         this.update({messages:this.state.messages.filter(m=>m.id!==this.currentUserId),phase:idle})
         this.currentUserId=null
@@ -641,7 +732,7 @@ class RealtimeStore {
       case "audio.done":case "assistant.interrupted":case "assistant.completed":case "error":
         this.updateMessage(this.currentAssistantId,{streaming:false})
         this.currentAssistantId=null
-        this.update({phase:event.type==="assistant.completed"&&this.state.phase==="speaking"&&this.state.micReady&&this.state.phone?.portable&&!this.state.phone.pcSpeech?"speaking":idle,error:event.type==="error"?(text||"请检查电脑上的语音服务"):""});break
+        this.update({phase:event.type==="assistant.completed"&&this.state.phase==="speaking"&&this.state.micReady&&this.state.phone?.portable&&!this.state.phone.pcSpeech?"speaking":idle,error:event.type==="error"?(text||"请检查电脑上的语音服务"):""});this.paintConversation();break
     }
   }
   async bootstrap() {
@@ -674,6 +765,8 @@ class RealtimeStore {
         errorCode: null,
         errorRecoverable: false,
       })
+      await this.discover(true)
+      if(desktop?.followKernel)window.setInterval(()=>{if(!document.hidden)void this.discover()},30000)
       // The desktop bridge can start after the first history request.
       let retryHistory = !sessionsResult
       this.servicesUnsubscribe = desktop?.onVoiceServicesEvent?.((event) => {
@@ -922,7 +1015,7 @@ class RealtimeStore {
           type: "session.start",
           client: "electron-react-shell",
           playback_feedback: true,
-          session_id: this.state.sessionId || this.ensureSessionId(),
+          session_id: this.route || this.ensureSessionId(),
           tts_options: {},
           logging_enabled: false,
         }))
@@ -1267,8 +1360,14 @@ class RealtimeStore {
   }
 
   sendText(text: string,editId?:string) {
+    if(this.state.sharedDevice&&(!this.state.center?.flow||this.state.reconnecting))return false
+    // Reserve room for metadata in the gateway's 64 KiB JSON line.
+    if(this.state.center?.flow&&new TextEncoder().encode(JSON.stringify(text)).length>60*1024){
+      this.update({error:"这条消息超过传输帧容量，请拆分或作为文件发送"})
+      return false
+    }
     if(mobile){
-      if(!this.state.phoneVoice||!this.state.serviceReady||!text.trim()||text.length>1200)return false
+      if(!this.state.phoneVoice||!this.state.serviceReady||!text.trim()||(!this.state.center?.flow&&text.length>1200))return false
       this.addQuestion(text,editId)
       this.update({phase:"thinking",error:""})
       phoneSend("text",{text})
@@ -1291,7 +1390,7 @@ class RealtimeStore {
     this.startResponseTimer()
     try {
       const request={type:"text.input",request_id:requestId,text:normalized,tts_options:{}}
-      if(this.state.backend.textOnly)window.desktopApp!.textPrompt!({...request,session_id:this.state.sessionId})
+      if(this.state.backend.textOnly)window.desktopApp!.textPrompt!({...request,session_id:this.route})
       else this.ws!.send(JSON.stringify(request))
     } catch (error) {
       const normalizedError = normalizeRealtimeError({ type: "error", message: String(error instanceof Error ? error.message : error) })

@@ -19,3 +19,18 @@
 .sf-compose textarea{flex:1;font:inherit;resize:none;outline:none;min-width:0;padding:3px;color:var(--ink);background:transparent;-webkit-app-region:no-drag}
 .companion-shell .task-center .sf-compose button{background:var(--ink);color:var(--glass);width:32px}
 @media(prefers-reduced-motion:no-preference){.sf-toggle svg{transition:transform .16s}.sf-feed{animation:island-arrive .16s var(--curve)}}
+
+.island-title .thread-choice,.thread-earlier,.thread-label{
+  color:var(--muted-foreground);font-size:12px;line-height:1.5;
+}
+.island-title .thread-choice,.thread-earlier,.thread-receipt button{
+  background:color-mix(in srgb,currentColor 7%,transparent);padding:5px 10px;border:0;border-radius:18px;cursor:pointer
+}
+.island-title .thread-choice{max-width:48%;text-overflow:ellipsis}
+.island-title .thread-choice option{background:var(--background);color:var(--foreground)}
+.thread-earlier,.thread-label{display:block;margin:4px auto;flex-shrink:0}
+.thread-receipt{align-self:stretch;margin:2px 6px 10px;padding:12px 14px;display:flex;align-items:center;gap:8px;flex-wrap:wrap;
+  font-size:13px;border-radius:16px;background:color-mix(in srgb,currentColor 6%,transparent)}
+.thread-receipt span{margin-left:auto;opacity:.78}
+.thread-receipt p{width:100%;overflow-wrap:anywhere;white-space:pre-wrap;max-height:10em;overflow:auto}
+.thread-receipt button:first-of-type{background:var(--primary);color:var(--primary-foreground)}

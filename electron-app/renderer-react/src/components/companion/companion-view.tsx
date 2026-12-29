@@ -2,7 +2,7 @@ import { InputGroup, InputGroupAddon, InputGroupTextarea, InputGroupButton } fro
 import {IslandActivity} from "./island-activity"
 import "./companion-panels.css"
 import "./island.css"
-import { useState, useRef, useEffect } from "react"
+import { Fragment, useState, useRef, useEffect } from "react"
 import {
   HardDrive, PanelsTopLeft, QrCode, CalendarDays, ListChecks, FolderSearch, Mic, MicOff, ArrowUp, ArrowDown, Settings2, MessageCircle, Sparkles,
   AudioLines, MessagesSquare, Moon, Sun, X, Plus, Network, ChevronUp, ChevronRight,
@@ -166,6 +166,9 @@ export function CompanionView({ runtime, characterSettings, theme, onThemeChange
   const voiceLabel = push?primary:interruptible ? "停止回应" : listening ? "进入待机" : primary
   const engine = speech ? engines[speech.engine]?.split(" · ")[0] : null
   const subtitle = textOnly&&!busy?"下载可选的本地语音组件":push?(interruptible?"轻点停止 · 按住插话":runtime.phase==="asr"?"已松开 · 正在转写":runtime.phonePreparing||"松开发送 · 滑出取消"):mobile ? !isLive?"打开设备中心":!runtime.phoneVoice?"手机已配对":runtime.phonePreparing?runtime.phonePreparing:interruptible?"开口打断 · 轻点停止":listening?"轻点关闭麦克风":runtime.phone?.portable&&!runtime.phone.pcSpeech?"随身模式 · 连续对话":"轻点开始 · 自动接续" : connecting ? "正在准备语音服务" : interruptible ? "轻点停止" : sleeping ? "轻点唤醒" : [engine, speech && modes[speech.mode]].filter(Boolean).join("  ·  ") || "轻点开始 · 自动接续"
+  const shared=runtime.center?.flow
+  const sites:Record<string,string>={pc:"电脑",phone:"手机",x3:"X3",vps:"VPS"}
+  const labels:Record<string,string>={queued:"已排队",running:"执行中",confirm:"待确认",failed:"失败",done:"已完成",partial:"部分完成",cancelled:"已取消"}
   const latestText = runtime.messages.at(-1)?.text
 
   function show(next: Panel | null) {
@@ -319,7 +322,12 @@ export function CompanionView({ runtime, characterSettings, theme, onThemeChange
         <div key={lastPanel} className="island-page">
           <div className="island-title">
             <strong>{mobile&&lastPanel==="devices"?"设备管理":titles[lastPanel]}</strong>
-            {!mobile && lastPanel==="chat"&&<button aria-label="打开共享对话" title="打开共享对话" onClick={()=>{show("devices");setEntry({tab:"任务",shared:true})}}><Network/></button>}
+            {lastPanel==="chat"&&(mobile?shared&&<span className="thread-label">已同步</span>:
+              !!Object.keys(runtime.routes??{}).length&&<select className="thread-choice" aria-label="当前对话范围" disabled={busy||working||connecting}
+                value={runtime.sharedDevice??""} onChange={e=>void realtimeStore.chooseDevice(e.currentTarget.value)}>
+                {Object.keys(runtime.routes??{}).map(label=><option key={label} value={label}>{runtime.reconnecting&&runtime.sharedDevice===label?"重连中":"共享"} · {label}</option>)}
+                <option value="">本机私聊</option>
+              </select>)}
             {!mobile && lastPanel === "chat" && <button onClick={() => openSettings("sessions")} title="历史会话" aria-label="打开历史会话"><History/></button>}
             {lastPanel === "quick" && <button onClick={() => openSettings("runtime")} title="模型与语音" aria-label="模型与语音"><Settings2/></button>}
             <button onClick={() => show(null)} title="收起" aria-label="收起面板"><X/></button>
@@ -351,6 +359,11 @@ export function CompanionView({ runtime, characterSettings, theme, onThemeChange
               sticky.current = el.scrollHeight - el.scrollTop - el.clientHeight < 45
               setAway(!sticky.current)
             }}>
+              {shared&&runtime.before&&<button className="thread-earlier" onClick={()=>{
+                sticky.current=false
+                void realtimeStore.chatAction("history",{before:runtime.before})
+              }}>查看更早的对话</button>}
+              {!!shared?.through&&<small className="thread-label">Pi 已整理早期上下文 · 可查看原文</small>}
               {!runtime.messages.length ? <div className="chat-empty">
                 <Illustration kind="text"/>
                 <strong>今天想做点什么？</strong>
@@ -361,16 +374,34 @@ export function CompanionView({ runtime, characterSettings, theme, onThemeChange
                 ] as const).map(([Icon,label,prompt])=><button key={label} onClick={()=>{
                   setInput(prompt);textBox.current?.focus()
                 }}><Icon/>{label}</button>)}</div></div>
-                : runtime.messages.map((message,i,list) => <ChatBubble key={message.id} message={message}
-                  locked={busy||working||connecting} limit={mobile?1200:undefined}
-                  replace={i===list.length-2&&list[i+1]?.role==="assistant"&&!list[i+1].tool}
+                : runtime.messages.map((message,i,list) => <Fragment key={message.id}><ChatBubble message={message}
+                  locked={busy||working||connecting} limit={mobile&&!shared?1200:undefined}
+                  replace={!shared&&i===list.length-2&&list[i+1]?.role==="assistant"&&!list[i+1].tool}
                   edit={message.role==="user"?text=>send(text,message.id):undefined}
-                  retry={!busy&&!working&&!connecting&&i===list.length-1&&message.role==="assistant"&&!message.tool&&list[i-1]?.role==="user"?()=>send(list[i-1].text,list[i-1].id):undefined}/>)}
+                  retry={!busy&&!working&&!connecting&&i===list.length-1&&message.role==="assistant"&&!message.tool&&list[i-1]?.role==="user"?()=>send(list[i-1].text,list[i-1].id):undefined}/>
+                  {shared?.turns.filter(t=>message.id==="shared-"+t.id+"-a").map(t=><Fragment key={t.id}>
+                    {t.helpers?.map((h,index)=><small className="thread-label" key={index}>{sites[t.owner]} → {sites[h.site]} · {labels[h.phase]??h.phase}</small>)}
+                    {["running","queued"].includes(t.phase)&&<button className="thread-earlier" onClick={()=>void realtimeStore.chatAction("halt",{id:t.id})}>停止{sites[t.owner]}本轮任务</button>}
+                    {t.tasks.map(item=>{
+                      const job=runtime.center?.jobs.find(j=>j.id===item.id)
+                      const confirm=job?.state==="confirm"
+                      return <section key={item.id} className="thread-receipt">
+                        <strong>{sites[job?.delegate||t.owner]} · {item.name}</strong>
+                        <span>{labels[item.state]??item.state}</span>
+                        {confirm&&<><p>{job.arg}</p>
+                          {job.kind==="app"?(mobile?<button onClick={()=>native("reviewApp",JSON.stringify({id:job.id,arg:job.arg}))}>核对应用和步骤</button>:<span>请在手机上核对应用和步骤</span>):
+                            <button onClick={()=>void realtimeStore.chatAction("approve",{id:item.id})}>确认执行</button>}
+                          <button onClick={()=>void realtimeStore.chatAction("cancel",{id:item.id})}>取消</button></>}
+                        {job?.result&&<p>{job.result}</p>}
+                      </section>
+                    })}
+                  </Fragment>)}
+                </Fragment>)}
             </div>
             {away&&<button className="chat-jump" aria-label="回到最新消息" onClick={()=>{if(scroll.current)scroll.current.scrollTop=scroll.current.scrollHeight}}><ArrowDown/></button>}
             <form className="chat-entry" onSubmit={event=>{event.preventDefault();send()}}>
               <InputGroup>
-                <InputGroupTextarea rows={1} ref={textBox} value={input} maxLength={mobile?1200:undefined}
+                <InputGroupTextarea rows={1} ref={textBox} value={input} maxLength={mobile&&!shared?1200:undefined}
                   onChange={e=>setInput(e.target.value)}
                   onKeyDown={e=>{
                     if(e.key!=="Enter"||e.nativeEvent.isComposing||e.keyCode===229||e.shiftKey||mobile)return

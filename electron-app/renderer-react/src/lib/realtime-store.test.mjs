@@ -162,3 +162,17 @@ test("stop recovers if the server never acknowledges", async () => {
   emit("assistant.completed",{request_id:sent.at(-1).request_id,text:"已恢复"})
   assert.equal(store.getSnapshot().messages.at(-1).text,"已恢复")
 })
+
+test("paired snapshots merge by turn, never replay voice, and forget old pages",()=>{
+  const turn=seq=>({seq,id:String(seq),question:"Q"+seq,answer:"A"+seq,phase:"done",tasks:[]})
+  const initial=sent.length
+  store.update({phase:"idle"})
+  store.syncCenter({flow:{generation:1,before:20,turns:[turn(20)]}})
+  store.addPage({generation:1,turns:[turn(19)]})
+  store.syncCenter({flow:{generation:1,turns:[turn(20),turn(21)]}})
+  assert.deepEqual(store.getSnapshot().messages.map(m=>m.text),["Q19","A19","Q20","A20","Q21","A21"])
+  assert.equal(sent.length,initial)
+  store.syncCenter({flow:{generation:2,turns:[]}})
+  store.addPage({generation:1,turns:[turn(19)]})
+  assert.equal(store.getSnapshot().messages.length,0)
+})

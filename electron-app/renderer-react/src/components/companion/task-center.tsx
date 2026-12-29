@@ -9,10 +9,10 @@ import {Workbench} from "./workbench"
 
 type Plugin={key:string;name:string;sites:string;hint:string;enabled:boolean;locked:boolean;confirm:boolean}
 type Step={site:string;state:string;text:string;attempt:number}
-type Job={canClean?:boolean;name:string;id:string;kind:string;state:string;steps:Step[];arg:string;origin:string;result:string;created:number}
+type Job={delegate?:string;canClean?:boolean;name:string;id:string;kind:string;state:string;steps:Step[];arg:string;origin:string;result:string;created:number}
 type Tool={name:string;description:string;active:boolean}
 export type Center={flow?:Flow|null;permissions?:ServiceGrant[];watches?:string[];nextWeekly?:number;edge?:boolean;plugins:Plugin[];jobs:Job[];online:string[]}
-export type Reply={project?:string;device?:string;devices?:string[];kernel?:Center;tools?:Tool[];error?:string}
+export type Reply={routes?:Record<string,string>;page?:Flow;project?:string;device?:string;devices?:string[];kernel?:Center;tools?:Tool[];error?:string}
 const states:Record<string,string>={confirm:"待确认",queued:"等待终端",running:"执行中",done:"已完成",partial:"部分完成",failed:"失败",cancelled:"已取消"}
 const sites:Record<string,string>={vps:"VPS",pc:"电脑",phone:"手机",x3:"X3",desktop:"电脑",agent:"智能体",routine:"自动交付"}
 const badges:Record<string,string>={health:"多端体检",inbox:"收件箱",focus:"专注计时",briefing:"今日简报"}
