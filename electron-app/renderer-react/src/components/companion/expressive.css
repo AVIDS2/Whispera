@@ -1,0 +1,125 @@
+/* Shared surfaces for the island, phone and desktop settings. */
+.companion-pane,.companion-shell {
+  --panel-card: light-dark(#ecf0f8,#1e232e);
+  --panel-soft: light-dark(#dbe7ff,#34476b);
+  --tone: light-dark(#335aab,#afcaff);
+  --on-tone: light-dark(#fff,#142e5c);
+  --mint: light-dark(#086857,#93dfcb);
+  --lilac: light-dark(#6b48a0,#d0b9ff);
+  --art-bg: #5679c5;
+  --art-2: #729fe2;
+  --art-3: #ffc065;
+}
+.companion-pane :is(.character-options,.session-options) h3 {
+  color:var(--tone);font-size:13px;font-weight:550;margin:20px 8px 9px;
+}
+.character-options .mini-stage {
+  --art-bg:light-dark(#c6d7fb,#33496d);
+  --art-2:light-dark(#ddccff,#473963);
+  border-radius:24px;background:var(--panel-card);overflow:hidden;
+}
+.character-options .mini-stage::before,.character-options .mini-stage::after {content:none}
+.mini-stage .stage-art {z-index:-1}
+.character-options .quick-actions {gap:6px;margin-top:8px}
+.character-options .quick-actions button[data-slot] {
+  flex:1;min-width:0;height:38px;padding:0 6px;color:var(--tone);
+  background:color-mix(in srgb,currentColor 14%,transparent);
+}
+.character-options .quick-actions button:nth-child(2) {color:var(--mint)}
+.character-options .quick-actions button:last-child {color:var(--lilac)}
+.character-options .quick-actions button svg {color:inherit}
+.character-options .option-group,.phone-services,.session-options [data-slot=item-group] {
+  display:grid;grid-template-columns:minmax(0,1fr);gap:3px;padding:0;background:transparent;
+}
+.character-options .option-group>*,.phone-services>div,.session-options [data-slot=item-group]>div {
+  padding-inline:16px;background:var(--panel-card);border-radius:6px;border:none;min-height:50px;
+}
+:is(.character-options .option-group,.phone-services,.session-options [data-slot=item-group])>div:first-child,
+.character-options .option-group>label:first-child {border-start-start-radius:20px;border-start-end-radius:20px}
+:is(.character-options .option-group,.phone-services,.session-options [data-slot=item-group])>div:last-child,
+.character-options .option-group>label:last-child {border-end-start-radius:20px;border-end-end-radius:20px}
+.character-options .option-row>span:first-child,.phone-services>div {display:flex;align-items:center;gap:12px}
+.character-options .option-row>span>svg,.phone-services svg {width:18px;height:18px;color:var(--tone)}
+.character-options details.pane-details {background:var(--panel-card);border-radius:20px}
+.material-intro {display:flex;justify-content:space-between;align-items:center;margin:5px 4px 18px;color:var(--pane-secondary);font-size:13px}
+.material-intro h2 {color:var(--pane-ink);font-size:24px;font-weight:550;line-height:1.6}
+.material-intro .api-art {width:32%}
+.session-options>div:first-of-type button[data-slot] {height:44px;background:var(--panel-card);color:var(--tone);padding-inline:4px}
+.session-options>div:first-of-type button[data-slot]:first-child {background:var(--tone);color:var(--on-tone)}
+.session-options [data-slot=item-group]>div:has([aria-current=true]) {background:var(--panel-soft)}
+.session-options .session-glyph {width:18px;color:var(--tone);flex:none}
+.session-options [data-slot=item-content] span {color:var(--pane-secondary);font-size:12px}
+.session-options [data-slot=item-actions] button {width:34px;height:34px;padding:0;color:var(--pane-secondary)}
+.session-options [data-slot=item-actions] button svg {width:16px;height:16px}
+.companion-shell .island-title {padding-inline:6px 0;gap:8px}
+.companion-shell .island-title button {width:32px;height:32px;border-radius:50%}
+.companion-shell .island-title strong {font-size:17px}
+.companion-shell .island-quick,.companion-shell .mesh-panel,.companion-shell .phone-page {scrollbar-gutter:auto;scrollbar-width:thin}
+.companion-shell .island-quick :is(.mode-picker,.hold-picker),.task-center .tc-tabs,.handset .phone-page>.quick-tray {
+  background:var(--panel-card);padding:4px;border-radius:24px;
+}
+.companion-shell .island-quick :is(.mode-picker,.hold-picker)::before,
+.companion-shell :is(.task-center .tc-tabs,.phone-page>.quick-tray) button[aria-pressed=true] {
+  background:var(--panel-soft);color:var(--ink);box-shadow:none;
+}
+.island-quick .quick-row {padding-inline:14px;background:var(--panel-card);border-radius:18px 18px 5px 5px}
+.island-quick .quick-row+.quick-row {margin-top:3px;border-radius:5px 5px 18px 18px}
+.island-quick .quick-tray button,.companion-shell .chat-empty button {
+  color:var(--tone);background:color-mix(in srgb,currentColor 13%,transparent);border:none;gap:7px;border-radius:24px;
+}
+.island-quick .quick-tray button:nth-child(2),.companion-shell .chat-empty button:nth-child(2) {color:var(--mint)}
+.island-quick .quick-tray button:last-child,.companion-shell .chat-empty button:last-child {color:var(--lilac)}
+.island-quick .quick-tray button svg {color:inherit}
+.companion-shell .mesh-grid {gap:4px;grid-template-columns:repeat(4,minmax(0,1fr))}
+.companion-shell .mesh-grid>div {background:var(--panel-card);border-radius:7px;min-width:0;padding-block:12px}
+.companion-shell .mesh-grid>div:first-child {border-start-start-radius:22px;border-end-start-radius:22px}
+.companion-shell .mesh-grid>div:last-child {border-start-end-radius:22px;border-end-end-radius:22px}
+.companion-shell .mesh-grid>div svg {width:22px;height:22px;color:var(--muted)}
+.companion-shell .mesh-grid>div[data-online=true] svg {color:var(--tone)}
+.companion-shell .mesh-grid>div[data-online=true] span {color:var(--mint)}
+.companion-shell .mesh-grid strong {white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:94%}
+.companion-shell .mesh-panel .island-link,.companion-shell .phone-page>.phone-primary {
+  background:var(--panel-soft);border-radius:22px;padding:11px 14px;
+  color:var(--tone);font-size:13px;gap:8px;margin:6px 0;width:100%;text-decoration:none;
+}
+.companion-shell .mesh-panel .island-link+.island-link {background:var(--panel-card);margin-top:0}
+.phone-services {margin:14px 0}
+.phone-services span {margin-left:auto;color:var(--muted);font-size:13px}
+.companion-shell .phone-page>.phone-unpair {color:light-dark(#a12c2c,#ffb6ac);margin-left:6px}
+.companion-shell .phone-page>.quick-tray {gap:0;display:flex}
+.companion-shell .phone-page>.quick-tray button {font-size:13px;padding-inline:0;flex:1;min-width:0;background:none}
+.companion-shell .task-center .tc-search {background:var(--panel-card);border:none;border-radius:24px;padding:10px 13px}
+.companion-shell .task-center .tc-row {background:var(--panel-card);padding:12px;border-radius:14px;margin-bottom:4px;border:none}
+.companion-shell .task-center .tc-run :is(select,button) {border-radius:19px}
+.companion-shell .task-center .tc-empty {color:var(--muted);padding:15px 7px}
+.companion-shell .voice-island[data-view=chat] .island-title {border-bottom:none;margin-bottom:0}
+.companion-shell .chat-empty {gap:8px;width:100%;padding:4px 0}
+.companion-shell .chat-empty>svg.api-art {width:95px;height:64px;margin:0;padding:0}
+.companion-shell .chat-empty strong {font-size:21px;letter-spacing:.015em}
+.companion-shell .chat-empty>div {margin-top:8px;gap:6px}
+.companion-shell .chat-empty button {font-size:13px;padding:10px 14px}
+.companion-shell .chat-empty button svg {width:16px;height:16px}
+.companion-shell .chat-entry [data-slot=input-group] {background:var(--panel-card)!important;border-radius:26px!important;border-color:transparent;align-items:center}
+.companion-shell .chat-entry [data-slot=input-group]:focus-within {border-color:var(--tone)}
+.companion-shell .chat-entry button[data-slot]:enabled {background:var(--tone);color:var(--on-tone)}
+.companion-shell .chat-turn[data-role=user]>.chat-text {background:var(--panel-soft);border-radius:22px 22px 6px 22px}
+.companion-shell .chat-turn footer button {border-radius:50%;width:31px;height:31px}
+.companion-shell .island-bar .capture-switch {color:var(--tone);background:var(--panel-soft)}
+@media(max-width:480px){
+  .companion-shell .chat-empty button {flex-direction:column;font-size:12px;border-radius:17px;gap:6px;padding:11px 12px}
+  .companion-shell .chat-empty>svg.api-art {width:78px;height:54px}
+}
+@media(max-height:640px){
+  .companion-shell .chat-empty>svg.api-art {display:none}
+  .companion-shell .chat-empty strong {font-size:17px}
+}
+@media(hover:hover) {
+  .companion-shell :is(.chat-empty,.quick-tray) button:enabled:hover,.session-options button:enabled:hover,
+  .character-options .quick-actions button:enabled:hover,.mesh-panel .island-link:hover {box-shadow:inset 0 0 0 1px currentColor}
+}
+@media(prefers-reduced-motion:no-preference){
+  .companion-shell :is(.chat-empty,.quick-tray,.task-center,.phone-page) button,.session-options button {
+    transition:background-color .18s,color .18s,box-shadow .18s,transform .18s;
+  }
+  .companion-shell :is(.chat-empty,.quick-tray,.task-center,.phone-page) button:enabled:active,.session-options button:enabled:active {transform:scale(.96)}
+}

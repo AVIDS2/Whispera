@@ -105,7 +105,7 @@ export function SpeechRow({kind,change,builtin}:{kind:Kind;builtin:string;change
     </fieldset>
     <Actions {...{busy,valid,changed,message,error,run}}
       disclosure={tts?"将朗读内容发给服务商，可能计费":"将录音发给服务商，可能计费"}
-      details={(tts?"通过 /audio/speech 请求 24 kHz 单声道 PCM16。测试会合成「你好」。":"断句后将 WAV 录音发往 /audio/transcriptions，读取 JSON。测试用一秒静音。")+
+      details={(tts?"通过 /audio/speech 请求单声道 PCM16。未标注采样率时按 24 kHz 播放。测试会合成「你好」。":"断句后将 WAV 录音发往 /audio/transcriptions，读取 JSON。测试用一秒静音。")+
         (mobile?"密钥保存在手机，仅支持 HTTPS。使用手机语音时生效，仍需本地语音包。":"密钥由 Windows 加密保存。使用 HTTPS 或本机回环 HTTP。启用后优先于内置引擎。")}
       extra={(current?.baseUrl||!current&&error)&&<button className="model-forget" disabled={!!busy}
         onClick={()=>confirm?run("remove"):ask(true)}>{confirm?"确认删除此接口和密钥":"恢复内置引擎"}</button>}/>

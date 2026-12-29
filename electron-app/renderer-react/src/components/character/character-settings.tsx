@@ -1,4 +1,4 @@
-import { ChevronDown, SlidersHorizontal, WandSparkles, RotateCw, Zap } from "lucide-react"
+import { MousePointer2, Pause, Sparkles, Smile, Shapes, ChevronDown, SlidersHorizontal, WandSparkles, RotateCw, Zap } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Switch } from "@/components/ui/switch"
@@ -194,6 +194,13 @@ export function CharacterSettingsPanel({
   return (
     <div className="character-options">
       <div className="mini-stage" aria-hidden="true">
+        <svg className="stage-art" viewBox="0 0 340 136" preserveAspectRatio="xMidYMid slice" fill="none">
+          <circle cx="41" cy="90" r="38" fill="var(--art-bg)"/>
+          <rect x="236" y="24" width="92" height="92" rx="30" transform="rotate(22 282 70)" fill="var(--art-2)"/>
+          <path fill="var(--art-3)" d="M79 14Q81 32 99 34Q81 36 79 54Q77 36 59 34Q77 32 79 14"/>
+          <path fill="var(--tone)" d="M261 68Q263 80 275 82Q263 84 261 96Q259 84 247 82Q259 80 261 68"/>
+          <circle cx="292" cy="46" r="5" fill="var(--art-3)"/><circle cx="96" cy="106" r="4" fill="var(--tone)"/>
+        </svg>
         <svg width="120" height="120"><use href="#companion-figure" width="100%" height="100%" /></svg>
       </div>
       <div className="quick-actions">
@@ -205,14 +212,14 @@ export function CharacterSettingsPanel({
       <h3>外观</h3>
       <div className="option-group">
         <div className="option-row">
-          <span>身形</span>
+          <span><Shapes/>身形</span>
           <Select items={shapeItems} value={settings.shape} onValueChange={(value) => { if (value) update("shape", value as CharacterShape) }}>
             <SelectTrigger aria-label="选择角色身形"><SelectValue /></SelectTrigger>
             <SelectContent align="end"><SelectGroup>{shapeItems.map((item) => <SelectItem key={item.value} value={item.value}>{item.label}</SelectItem>)}</SelectGroup></SelectContent>
           </Select>
         </div>
         <div className="option-row">
-          <span>表情</span>
+          <span><Smile/>表情</span>
           <Select items={expressionItems} value={settings.expression} onValueChange={(value) => { if (value) update("expression", value as CharacterExpression) }}>
             <SelectTrigger aria-label="选择角色表情"><SelectValue /></SelectTrigger>
             <SelectContent align="end"><SelectGroup>{expressionItems.map((item) => <SelectItem key={item.value} value={item.value}>{item.label}</SelectItem>)}</SelectGroup></SelectContent>
@@ -235,7 +242,7 @@ export function CharacterSettingsPanel({
       <div className="option-group">
         {([["followPointer", "跟随指针"], ["autoTricks", "自动小动作"], ["paused", "暂停动画"]] as const).map(([key, label]) => (
           <label key={key} className="option-row">
-            {label}<Switch checked={settings[key] && !(key === "followPointer" && locked)}
+            <span>{key==="followPointer"?<MousePointer2/>:key==="paused"?<Pause/>:<Sparkles/>}{label}</span><Switch checked={settings[key] && !(key === "followPointer" && locked)}
               onCheckedChange={(value) => key === "followPointer" && value
                 ? onSettingsChange({ ...settings, followPointer: true, manualHold: false, paused: false })
                 : update(key, value)} aria-label={label} />

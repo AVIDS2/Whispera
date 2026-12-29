@@ -47,9 +47,32 @@ def config(kind, inputs, previous=None):
     return dict(baseUrl=base, model=model, voice=voice, secret=key)
 
 
+RATES = (8000, 16000, 22050, 24000, 32000, 44100, 48000)
+
+
+def pcm_rate(content):
+    mime, *params = content.lower().replace(" ", "").split(";")
+    if mime not in ("audio/pcm", "application/octet-stream", "audio/raw"):
+        raise ValueError("Expected raw PCM speech")
+    fields = dict(item.split("=", 1) for item in params if "=" in item)
+    rate = int(fields.get("rate", fields.get("sample_rate", "24000")))
+    if rate not in RATES or fields.get("channels", "1") != "1":
+        raise ValueError("Unsupported PCM format")
+    return rate
+
+
 def load(kind):
     path = ROOT / (kind + ".profile")
-    return config(kind, json.loads(protect(path.read_text("ascii"), True))) if path.exists() else None
+    if not path.exists():
+        return None
+    raw = json.loads(protect(path.read_text("ascii"), True))
+    cfg = config(kind, raw)
+    if kind == "tts":
+        rate = raw.get("rate", 24000)
+        if rate not in RATES:
+            raise ValueError("Invalid saved rate")
+        cfg["rate"] = rate
+    return cfg
 
 
 def settings(m):
@@ -72,6 +95,7 @@ def settings(m):
         else:
             for _ in adapter.stream_tts("你好"):
                 pass
+            value["rate"] = adapter.sample_rate()
         if m["op"] == "test":
             return dict(ms=round((time.monotonic() - start) * 1000))
         ROOT.mkdir(parents=True, exist_ok=True)
@@ -97,6 +121,7 @@ class ApiSpeech:
     def __init__(self, kind, cfg):
         self.url = cfg["baseUrl"] + "/audio/" + KINDS[kind]
         self.model = cfg["model"]
+        self.rate = cfg.get("rate")
         self.voice = cfg.get("voice")
         self.http = requests.Session()
         self.http.trust_env = False
@@ -106,7 +131,7 @@ class ApiSpeech:
         return {"cached": True}
 
     def sample_rate(self, _options=None):
-        return 24000
+        return self.rate or 24000
 
     def list_lora_checkpoints(self):
         return []
@@ -135,16 +160,19 @@ class ApiSpeech:
         payload = dict(model=self.model, input=text, voice=self.voice, response_format="pcm")
         with self.http.post(self.url, json=payload, stream=True, allow_redirects=False, timeout=(4, 15)) as response:
             content = response.headers.get("content-type", "").lower().replace(" ", "")
-            if (response.status_code != 200 or content.split(";")[0] not in ("audio/pcm", "application/octet-stream", "audio/raw")
-                    or "rate=" in content and "rate=24000" not in content):
-                raise ValueError("Expected 24 kHz PCM speech")
+            if response.status_code != 200:
+                raise ValueError("Speech synthesis API rejected request")
+            rate = pcm_rate(content)
+            if self.rate is not None and self.rate != rate:
+                raise ValueError("Speech rate changed. Validate this endpoint again.")
+            self.rate = rate
             tail, received = b"", 0
             for data in response.iter_content(2048):
                 part = tail + data
                 size = len(part) & ~1
                 tail = part[size:]
                 received += size
-                if received > 120 * 48000:
+                if received > 240 * rate:
                     raise ValueError("Speech response too large")
                 if size:
                     if received == size and part.startswith((b"RIFF", b"ID3", b"OggS", b"fLaC")):

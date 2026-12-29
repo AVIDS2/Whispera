@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react"
-import { Check, CircleAlert, Plus, RotateCcw, X } from "lucide-react"
+import { Illustration } from "./api-controls"
+import { Check, CircleAlert, Plus, RotateCcw, X, MessageSquareText, Pencil } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Item, ItemActions, ItemContent, ItemGroup, ItemMedia, ItemTitle } from "@/components/ui/item"
@@ -45,7 +46,10 @@ export function SessionPanel() {
 
   return (
     <div className="session-options">
-      <h3>管理会话</h3>
+      <header className="material-intro">
+        <div><h2>会话记录</h2><span>{runtime.sessionsLoading?"正在同步…":runtime.sessions.length?"共 "+runtime.sessions.length+" 个会话":"从一个新话题开始"}</span></div>
+        <Illustration kind="text"/>
+      </header>
       <div className="flex items-center gap-2">
         <Button
           size="sm"
@@ -74,11 +78,11 @@ export function SessionPanel() {
         </p>
       ) : null}
 
-      <h3>会话列表</h3>
+      {!!runtime.sessions.length && <h3>全部会话</h3>}
       <ItemGroup className="gap-1.5">
         {runtime.sessions.length === 0 ? (
           <p className="pane-note py-6 text-center">
-            {runtime.sessionsLoading ? "正在读取会话…" : "暂无会话，新建一个开始。"}
+            {runtime.sessionsLoading ? "正在读取会话…" : "发出第一条消息后，会话将显示在这里。"}
           </p>
         ) : (
           runtime.sessions.map((session) => {
@@ -112,6 +116,7 @@ export function SessionPanel() {
                     if (!active) void run(() => store.selectSession(session.sessionId))
                   }}
                 >
+                  <MessageSquareText className="session-glyph"/>
                   <ItemContent className="min-w-0 overflow-hidden">
                     <ItemTitle className="block max-w-full truncate font-medium">
                       {session.sessionName || (isDefault ? "主会话" : "新会话")}
@@ -132,7 +137,7 @@ export function SessionPanel() {
                     disabled={busy}
                     onClick={() => onRename(session.sessionId, session.sessionName || (isDefault ? "主会话" : "新会话"))}
                   >
-                    重命名
+                    <Pencil aria-hidden="true"/><span className="sr-only">重命名</span>
                   </Button>
                 </ItemActions>
               </Item>
@@ -141,9 +146,7 @@ export function SessionPanel() {
         )}
       </ItemGroup>
 
-      <p className="pane-note">
-        新会话独立保存。重建上下文会从摘要继续，原记录仍保留在本机。
-      </p>
+      {!!runtime.sessions.length && <p className="pane-note">重建上下文后会从摘要继续对话，原记录仍保留在本机。</p>}
     </div>
   )
 }

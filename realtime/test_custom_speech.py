@@ -25,7 +25,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         self.send_response(200)
         if self.path.endswith('/speech'):
-            self.send_header('Content-Type', 'audio/pcm')
+            self.send_header('Content-Type', getattr(self.server, 'mime', 'audio/pcm'))
             self.end_headers()
             self.wfile.write(b'RIFFbad' if b'bad-model' in data else b'\x00\x40\x00\xc0' * 1024)
         else:
@@ -46,6 +46,19 @@ class CustomSpeech(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.enterContext(patch.object(api, 'ROOT', Path(tmp.name)))
+
+    def test_sample_rate_negotiation(self):
+        self.server.mime = "audio/pcm;rate=44100;channels=1"
+        result = api.settings(dict(self.params, kind="tts", op="apply"))
+        self.assertEqual(result["rate"], 44100)
+        self.assertNotIn("secret", result)
+        adapter = api.configured("tts")
+        self.assertEqual(adapter.sample_rate(), 44100)
+        self.assertTrue(list(adapter.stream_tts("ok")))
+        for mime in ("audio/pcm;rate=24000", "audio/pcm;rate=240000", "audio/pcm;channels=2"):
+            self.server.mime = mime
+            with self.assertRaises(ValueError):
+                list(adapter.stream_tts("test"))
 
     def test_recognize(self):
         adapter = api.ApiSpeech('asr', api.config('asr', self.params))

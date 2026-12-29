@@ -1,6 +1,6 @@
 import {TaskCenter} from "./task-center"
 import {useEffect,useState} from "react"
-import {QrCode} from "lucide-react"
+import {QrCode, Cloud, Smartphone, Monitor, Cpu, Server} from "lucide-react"
 import {native,phoneSend,useRealtimeStore} from "@/lib/realtime-store"
 
 export function PhonePanel(){
@@ -30,14 +30,20 @@ export function PhonePanel(){
   return <div className="phone-page">
     <div className="quick-tray">{tabs.map(x=><button key={x} aria-pressed={x===tab} onClick={()=>setTab(x)}>{x}{x==="任务"&&s.kernel?.jobs.some(j=>j.state==="confirm")?" •":""}</button>)}</div>
     {tab==="设备"&&<>
-      <div className="mesh-grid">{s.devices.map((d,i)=><div key={i} data-online={d.online}><strong>{d.name}</strong><span><i/>{d.online?"在线":"离线"}</span></div>)}</div>
-      {s.portable&&<p>{s.cloud?"随身服务 · VPS":"随身服务正在连接"}<br/>{s.pcSpeech?"电脑实时语音 · 桌面工具":"手机实时语音 · 使用手机端设置"}</p>}
+      {!!s.devices.length&&<div className="mesh-grid">{s.devices.map((d,i)=>{
+        const Icon=/电脑|桌面|pc/i.test(d.name)?Monitor:/X3|开发板/i.test(d.name)?Cpu:/VPS|服务/i.test(d.name)?Server:Smartphone
+        return <div key={i} data-online={d.online}><Icon/><strong>{d.name}</strong><span><i/>{d.online?"在线":"离线"}</span></div>
+      })}</div>}
+      {s.portable&&<div className="phone-services">
+        <div><Cloud/>随身服务<span>{s.cloud?"VPS 已连接":"连接中…"}</span></div>
+        <div>{s.pcSpeech?<Monitor/>:<Smartphone/>}实时语音<span>{s.pcSpeech?"电脑":"手机"}</span></div>
+      </div>}
       {s.portable&&phoneVoice&&s.desktopVoice&&<button onClick={()=>native("pcSpeech",s.pcSpeech?"off":"on")}>{s.pcSpeech?"切回手机语音":"切换到电脑语音与工具"}</button>}
       {s.lan&&<p>局域网直连 · {s.desktopVoice?"电脑语音可用":"正在等待电脑语音服务"}<br/>请保持电脑在线。可用文字和语音，随身服务需另外配对。</p>}
       {!s.lan&&(!s.portable||s.board)&&<><p>X3 芯片 {e?.soc_c??"—"} °C　·　可用 {e?.free_mb??"—"} MiB</p>
       <p>ESP32-C3 {e?.c3?"在线":"未连接"}　·　{phoneVoice?"语音已授权":"仅授权任务"}</p></>}
       <button onClick={()=>native("pause")}>暂停后台连接</button>
-      <button onClick={()=>confirm?phoneSend("logout"):setConfirm(true)}>{confirm?"确认解除配对":"解除配对"}</button></>}
+      <button className="phone-unpair" onClick={()=>confirm?phoneSend("logout"):setConfirm(true)}>{confirm?"确认解除配对":"解除配对"}</button></>}
     {s.portable&&(tab==="任务"||tab==="插件"||tab==="工作台")&&<TaskCenter phone={s.kernel} page={tab} onTasks={()=>setTab("任务")}/>}
     {tab==="任务"&&(!s.portable||s.board)&&<details open={!s.portable}><summary>更多 · X3 示例任务</summary>
       <button className="phone-primary" disabled={s.portable&&!s.board} onClick={()=>phoneSend("sample")}>{s.portable&&!s.board?"等待 X3 上线":"提交示例统计"}</button>

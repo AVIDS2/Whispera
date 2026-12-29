@@ -4,7 +4,7 @@ import { ArrowLeft, Check, ChevronDown, CircleAlert, CircleCheck, Eye, EyeOff, K
 export type Kind = "asr"|"tts"|"text"
 export const names = {text:"对话模型",asr:"语音识别",tts:"语音合成"}
 
-function Illustration({kind}:{kind:Kind}){
+export function Illustration({kind}:{kind:Kind}){
   const text=kind==="text"
   return <svg className="api-art" viewBox="0 0 148 100" aria-hidden="true" fill="none">
     <path d="M21 78a36 36 0 0 1 21-62h45v62z" fill="var(--art-bg)" transform="rotate(-13 63 52)"/>

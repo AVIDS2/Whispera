@@ -4,7 +4,7 @@ import "./companion-panels.css"
 import "./island.css"
 import { useState, useRef, useEffect } from "react"
 import {
-  Mic, MicOff, ArrowUp, ArrowDown, Settings2, MessageCircle, Sparkles,
+  CalendarDays, ListChecks, FolderSearch, Mic, MicOff, ArrowUp, ArrowDown, Settings2, MessageCircle, Sparkles,
   AudioLines, MessagesSquare, Moon, Sun, X, Plus, Network, ChevronUp, ChevronRight,
   Minus, Maximize2, Square, LoaderCircle, History, MousePointer2, Headphones,
 } from "lucide-react"
@@ -20,6 +20,8 @@ import { SessionPanel } from "@/components/settings/session-panel"
 import { ChatBubble } from "@/components/chat/chat-bubble"
 import { GrokCharacterHost } from "@/components/character/grok-character-host"
 import { MeshPanel, useMesh } from "./mesh-island"
+import { Illustration } from "@/components/settings/api-controls"
+import "./expressive.css"
 import { PhonePanel } from "./phone-panel"
 import { mobile, native, realtimeStore, type RuntimeState } from "@/lib/realtime-store"
 
@@ -299,7 +301,7 @@ export function CompanionView({ runtime, characterSettings, theme, onThemeChange
               <button aria-pressed={!holdMode} onClick={()=>chooseMode(false)}>连续对话</button>
               <button aria-pressed={holdMode} onClick={()=>chooseMode(true)}>按住说话</button>
             </div>}
-            {mobile&&<small>{canHold?"手机本地语音 · 支持连续对话和按住说话":"电脑语音支持连续对话，按住说话需切回手机本地语音"}</small>}
+            {mobile&&<small>{canHold?"手机语音支持连续对话和按住说话":"电脑语音支持连续对话，按住说话需切回手机语音"}</small>}
             <VolumeControl />
             <button className="quick-row" onClick={() => openSettings("runtime")}><Headphones/>{mobile?"模型与语音":"声音与麦克风"}<span>{engine}</span><ChevronRight/></button>
             <div className="quick-row"><MousePointer2/>跟随指针<Switch aria-label="跟随指针" checked={follow} onCheckedChange={on => onUpdateCharacterSettings(on ? { followPointer:true, paused:false, manualHold:false } : { followPointer:false })}/></div>
@@ -317,9 +319,16 @@ export function CompanionView({ runtime, characterSettings, theme, onThemeChange
               sticky.current = el.scrollHeight - el.scrollTop - el.clientHeight < 45
               setAway(!sticky.current)
             }}>
-              {!runtime.messages.length ? <div className="chat-empty"><JarvisLogo/><strong>有什么想一起做的？</strong>
-                <span>打字，或用下方麦克风说话</span>
-                <div>{["帮我梳理今天的计划","把下面的内容整理成要点"].map(t=><button key={t} onClick={()=>{setInput(t);textBox.current?.focus()}}>{t}</button>)}</div></div>
+              {!runtime.messages.length ? <div className="chat-empty">
+                <Illustration kind="text"/>
+                <strong>今天想做点什么？</strong>
+                <div>{([
+                  [CalendarDays,"安排今天","帮我梳理今天的计划，按优先级排列。"],
+                  [ListChecks,"整理要点","把下面的内容整理成要点和待办事项："],
+                  [FolderSearch,"查找资料","帮我在知识库里查找："],
+                ] as const).map(([Icon,label,prompt])=><button key={label} onClick={()=>{
+                  setInput(prompt);textBox.current?.focus()
+                }}><Icon/>{label}</button>)}</div></div>
                 : runtime.messages.map((message,i,list) => <ChatBubble key={message.id} message={message}
                   edit={message.role==="user"&&!input?text=>{setInput(text);textBox.current?.focus()}:undefined}
                   retry={!busy&&!working&&!connecting&&i===list.length-1&&message.role==="assistant"&&!message.tool&&list[i-1]?.role==="user"?()=>send(list[i-1].text):undefined}/>)}
