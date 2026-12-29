@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react"
 import { Check, ChevronRight, CirclePlay, Clock3, Cpu, Layers3, LoaderCircle, LockKeyhole, Search, Smartphone } from "lucide-react"
 import { native, phoneSend, useRealtimeStore } from "@/lib/realtime-store"
 import "./task-center.css"
+import {SharedThread,type Flow} from "./shared-thread"
 import {ServiceAccess,serviceTitle,type ServiceGrant} from "./service-access"
 import {LifePanel} from "./life-panel"
 import {Workbench} from "./workbench"
@@ -10,14 +11,14 @@ type Plugin={key:string;name:string;sites:string;hint:string;enabled:boolean;loc
 type Step={site:string;state:string;text:string;attempt:number}
 type Job={canClean?:boolean;name:string;id:string;kind:string;state:string;steps:Step[];arg:string;origin:string;result:string;created:number}
 type Tool={name:string;description:string;active:boolean}
-export type Center={permissions?:ServiceGrant[];watches?:string[];nextWeekly?:number;edge?:boolean;plugins:Plugin[];jobs:Job[];online:string[]}
+export type Center={flow?:Flow|null;permissions?:ServiceGrant[];watches?:string[];nextWeekly?:number;edge?:boolean;plugins:Plugin[];jobs:Job[];online:string[]}
 export type Reply={project?:string;device?:string;devices?:string[];kernel?:Center;tools?:Tool[];error?:string}
 const states:Record<string,string>={confirm:"待确认",queued:"等待终端",running:"执行中",done:"已完成",partial:"部分完成",failed:"失败",cancelled:"已取消"}
 const sites:Record<string,string>={vps:"VPS",pc:"电脑",phone:"手机",x3:"X3",desktop:"电脑",agent:"智能体",routine:"自动交付"}
 const badges:Record<string,string>={health:"多端体检",inbox:"收件箱",focus:"专注计时",briefing:"今日简报"}
 const names:Record<string,string>={read:"读取文件",write:"写入文件",ls:"浏览目录",find:"查找文件",grep:"搜索内容",edit:"编辑文件",bash:"命令行",powershell:"PowerShell",terminal_task:"随身任务中心",mesh_agent:"跨端协调",screen_action:"屏幕操作",screen_snapshot:"屏幕截图",screen_state:"窗口状态",desktop_tools:"桌面操作",environment_memory:"环境记忆",delegate_task:"委派任务",cancel_task:"取消委派",retry_task:"重试委派",cleanup_task_history:"清理委派历史",show_assistant_expression:"伙伴表情",set_tts_voice:"语音音色",set_assistant_standby:"待机控制",netease_music:"网易云音乐",youtube_media:"视频播放"}
 
-export function TaskCenter({phone,page,onTasks,entry}:{entry?:{tab:string};phone?:Center;page?:"任务"|"插件"|"工作台";onTasks?:()=>void}){
+export function TaskCenter({phone,page,onTasks,entry}:{entry?:{tab:string;shared?:boolean};phone?:Center;page?:"任务"|"插件"|"工作台";onTasks?:()=>void}){
   const [tab,setTab]=useState(entry?.tab??"任务")
   useEffect(()=>{if(entry){setTab(entry.tab);setQuery("");setError("")}},[entry])
   useEffect(()=>{
@@ -68,10 +69,22 @@ export function TaskCenter({phone,page,onTasks,entry}:{entry?:{tab:string};phone
     if(!desktop)return
     const load=()=>void refresh.current(view==="本机"?"tools":"list")
     load()
-    const t=window.setInterval(()=>{if(!document.hidden&&view==="任务"&&!lock.current)load()},5500)
+    const t=window.setInterval(()=>{if(!document.hidden&&view==="任务"&&!lock.current)load()},data?.device&&window.desktopApp?.followKernel?30000:5500)
     return ()=>{window.clearInterval(t);generation.current++;lock.current=false}
-  },[desktop,device,session,view])
-  const center=desktop?data?.kernel:phone
+  },[desktop,device,session,view,data?.device])
+  const [disconnected,setDisconnected]=useState(false)
+  const [live,setLive]=useState<{device:string;kernel:Center}>()
+  useEffect(()=>{
+    setLive(undefined)
+    setDisconnected(false)
+    if(!desktop||!data?.device||view!=="任务"||!window.desktopApp?.followKernel)return
+    const selected=data.device
+    return window.desktopApp.followKernel(selected,kernel=>{
+      setDisconnected(!kernel)
+      if(kernel)setLive({device:selected,kernel})
+    })
+  },[desktop,data?.device,view])
+  const center=desktop?(live&&live.device===data?.device?live.kernel:data?.kernel):phone
   const plugins=center?.plugins??[]
   const options=plugins.filter(p=>p.enabled)
   const selected=options.find(p=>p.key===kind)??options[0]
@@ -108,6 +121,13 @@ export function TaskCenter({phone,page,onTasks,entry}:{entry?:{tab:string};phone
       canCode={options.some(p=>p.key==="code")} canRead={options.some(p=>p.key==="library")}
       onTask={()=>{setTab("任务");onTasks?.()}}/>}
     {center&&view==="任务"&&<>
+      {!center.flow&&entry?.shared&&<p className="tc-note">请在配对时开启随身模式、对话与共享记忆。</p>}
+      {center.flow&&<SharedThread key={data?.device??"phone"} flow={center.flow} initialOpen={entry?.shared} offline={disconnected} busy={busy}
+        send={(op,fields)=>void dispatch(op,fields)} openJob={id=>{
+          const job=document.getElementById("paired-job-"+id)
+          if(job){job.scrollIntoView({behavior:"smooth",block:"center"});job.focus({preventScroll:true})}
+          else setError("较早的任务请在操作记录中查看")
+        }}/>}
       <div className="tc-line"><Layers3/><strong>跨端任务</strong><span>{center.online.map(s=>sites[s]).join(" · ")} 在线</span></div>
       {options.some(p=>["fusion","dispatch","diagnose","transfer","service","workdir","audit"].includes(p.key))&&<>
         <div className="tc-shortcuts">{[["fusion","联合分析"],["dispatch","送报告到电脑"],["diagnose","系统诊断"],["transfer","跨端传送"],["service","服务与权限"],["workdir","文件与清理"],["audit","操作记录"]].map(([key,title])=>options.some(p=>p.key===key)&&<button key={key} aria-pressed={selected?.key===key} onClick={()=>{setKind(key);setArg("")}}>{title}</button>)}</div>
@@ -158,7 +178,7 @@ export function TaskCenter({phone,page,onTasks,entry}:{entry?:{tab:string};phone
         <div className="tc-note">{selected.key==="workdir"?"仅访问本配对交换区。预览不会删除文件，只统计超过 24 小时的传输临时文件。":selected.key==="service"?(!alias?"刷新列表，展开服务并设置权限，随后可在此创建操作。":service==="metrics"?"系统每 5 秒采样。异常退出或卡死会自动重启。手动停止后保持停止，直到再次启动或设备重启。":service==="accelerator"?"仅控制栖络的推理入口。停止后暂停图片分类和 ROS 自检。":service==="monitor"?"每分钟检查一次资源，异常时通知。":"仅可操作管理员授权的服务。可先查状态获取别名。"):selected.key==="transfer"?"单文件最多 8 MiB。电脑交换区在文档下的 Qilo Exchange 配对目录。":selected.key==="dispatch"?"各端并行采样，离线项单独标明。报告将保存到电脑文档下的 Qilo Exchange。":selected.key==="inference"?"先将不超过 2 MiB 的 JPG 或 PNG 送到 X3。推理仅在 BPU 空闲时运行。":selected.key==="release"||selected.key==="rollback"?"切换已验证的代码快照，不自动运行。":selected.key==="health"?"自动汇总已启用的终端，离线项将单独标记":selected.key==="autoweek"?"确认后替换原计划，每周自动写入电脑收件箱，可随时关闭":selected.key==="handoff"?"确认后由 X3 生成周报，电脑上线后收件，最多等待 24 小时":selected.key==="code"?"确认后会将所选源码发送至桌面模型，改动只进独立分支":selected.key==="weekly"?"汇总最近 7 天的进展、阻碍、计划、资料和开销":selected.confirm?"请核对任务卡，确认后执行":"在 "+selected.sites.split(" ").map(s=>sites[s]).join("、")+" 执行"}</div>
       </div>}
       {!center.jobs.length&&<div className="tc-empty"><Clock3/>还没有任务</div>}
-      {center.jobs.map(j=><article key={j.id} data-state={j.state}>
+      {center.jobs.map(j=><article key={j.id} tabIndex={-1} id={"paired-job-"+j.id} data-state={j.state}>
         <div className="tc-line">{j.state==="done"?<Check/>:j.state==="running"?<LoaderCircle className="tc-spin"/>:<Clock3/>}<strong>{j.name}</strong><span>{states[j.state]}</span></div>
         <div className="tc-note">{sites[j.origin]} · {new Date(j.created*1000).toLocaleString("zh-CN",{month:"numeric",day:"numeric",hour:"2-digit",minute:"2-digit"})}{j.arg?" · "+j.arg:""}</div>
         {j.steps.length>1?j.steps.map((s,i)=><div className="tc-step" key={s.site+i}><b>{j.kind==="dispatch"&&i===j.steps.length-1?"交付":sites[s.site]}</b>{s.text||states[s.state]}</div>):j.result&&<div className="tc-result">{j.result}</div>}

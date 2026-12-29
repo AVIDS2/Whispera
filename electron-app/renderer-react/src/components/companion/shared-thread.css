@@ -1,0 +1,21 @@
+.task-center .sf{background:var(--well);border-radius:20px;padding:9px 12px;margin:10px 0;text-align:left}
+.companion-shell .task-center .sf button{font:inherit;font-size:12px;display:inline-flex;align-items:center;justify-content:center;gap:5px;background:transparent;border:0;color:var(--tint);border-radius:18px;padding:6px;margin:0;min-height:32px;cursor:pointer;-webkit-app-region:no-drag}
+.companion-shell .task-center .sf .sf-toggle{display:flex;gap:10px;text-align:left;color:var(--ink);font-size:14px;font-weight:600;width:100%;padding:5px 1px}
+.sf-toggle span{flex:1;min-width:0}
+.sf small,.sf-line{display:block;font-weight:400;color:var(--muted);font-size:11px;line-height:1.5;margin:4px 0}
+.sf-toggle small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin:2px 0 0}
+.sf-toggle[aria-expanded=true] svg:last-child{transform:rotate(180deg)}
+.sf-feed{max-height:min(40vh,390px);overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:var(--line) transparent}
+.sf-feed>section{padding:12px 2px}
+.sf-user,.sf-answer{white-space:pre-wrap;line-height:1.65;overflow-wrap:anywhere}
+.sf-user{width:fit-content;margin:0 0 11px auto;max-width:92%;background:color-mix(in srgb,var(--tint) 17%,transparent);border-radius:17px 17px 4px 17px;padding:8px 12px}
+.sf-target,.sf-compose,.sf-line{display:flex;align-items:center;gap:3px}
+.sf-target{padding:7px 0;font-size:12px;flex-wrap:wrap;color:var(--muted);border-top:1px solid var(--line)}
+.sf-target span,.sf-line button{margin-right:auto}
+.companion-shell .task-center .sf .sf-task,.companion-shell .task-center .sf [aria-pressed=true]{background:var(--active);color:var(--ink);padding-inline:10px}
+.companion-shell .task-center .sf button:disabled{opacity:.4;cursor:default}
+.sf-compose{border-radius:18px;padding:8px;background:var(--glass);border:1px solid var(--line)}
+.sf-compose:focus-within{border-color:var(--tint)}
+.sf-compose textarea{flex:1;font:inherit;resize:none;outline:none;min-width:0;padding:3px;color:var(--ink);background:transparent;-webkit-app-region:no-drag}
+.companion-shell .task-center .sf-compose button{background:var(--ink);color:var(--glass);width:32px}
+@media(prefers-reduced-motion:no-preference){.sf-toggle svg{transition:transform .16s}.sf-feed{animation:island-arrive .16s var(--curve)}}

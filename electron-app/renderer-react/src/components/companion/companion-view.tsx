@@ -91,7 +91,7 @@ export function CompanionView({ runtime, characterSettings, theme, onThemeChange
   const unpaired=mobile&&runtime.mobileLabel==="连接手机"
   const [panel, setPanel] = useState<Panel | null>(null)
   const [workspace,setWorkspace]=useState(()=>!mobile&&localStorage.getItem("jarvis.workspace")==="on")
-  const [entry,setEntry]=useState<{tab:string}>()
+  const [entry,setEntry]=useState<{tab:string;shared?:boolean}>()
   const [lastPanel, setLastPanel] = useState<Panel>("quick")
   const [holdMode,setHoldMode]=useState(()=>localStorage.getItem("jarvis.ptt")==="1")
   const [holding,setHolding]=useState(false)
@@ -319,6 +319,7 @@ export function CompanionView({ runtime, characterSettings, theme, onThemeChange
         <div key={lastPanel} className="island-page">
           <div className="island-title">
             <strong>{mobile&&lastPanel==="devices"?"设备管理":titles[lastPanel]}</strong>
+            {!mobile && lastPanel==="chat"&&<button aria-label="打开共享对话" title="打开共享对话" onClick={()=>{show("devices");setEntry({tab:"任务",shared:true})}}><Network/></button>}
             {!mobile && lastPanel === "chat" && <button onClick={() => openSettings("sessions")} title="历史会话" aria-label="打开历史会话"><History/></button>}
             {lastPanel === "quick" && <button onClick={() => openSettings("runtime")} title="模型与语音" aria-label="模型与语音"><Settings2/></button>}
             <button onClick={() => show(null)} title="收起" aria-label="收起面板"><X/></button>

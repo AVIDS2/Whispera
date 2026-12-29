@@ -64,6 +64,13 @@ contextBridge.exposeInMainWorld("desktopApp", {
     ipcRenderer.on("jarvis:notice",notify)
     return ()=>ipcRenderer.removeListener("jarvis:notice",notify)
   },
+  followKernel: (device,callback)=>{
+    const token=crypto.randomUUID();
+    const receive=(_,data)=>{if(data.token===token)callback(data.kernel)}
+    ipcRenderer.on("qilo:flow-data",receive);
+    ipcRenderer.send("qilo:flow",token,device);
+    return ()=>{ipcRenderer.removeListener("qilo:flow-data",receive);ipcRenderer.send("qilo:flow",token,null)};
+  },
   kernel: (request) => ipcRenderer.invoke("jarvis:kernel", request),
   components: op => ipcRenderer.invoke("qilo:components",op),
   textPrompt: message=>ipcRenderer.send("qilo:text",message),

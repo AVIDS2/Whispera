@@ -1896,6 +1896,48 @@ app.whenReady().then(() => {
       proc.stdin.end(JSON.stringify({scope:"desktop",id:"desktop",m:input})+"\n");
     });
   });
+  let subscription;
+  ipcMain.on("qilo:flow",(event,token,device)=>{
+    const sender=event.sender;
+    if(sender!==mainWindow?.webContents||event.senderFrame!==sender.mainFrame||
+       JARVIS_WEB_URL||!sender.getURL().startsWith("file:")||typeof token!=="string")return;
+    if(device===null){if(subscription?.token===token)subscription.close();return}
+    if(typeof device!=="string"||!device||device.length>120)return;
+    subscription?.close();
+    let child,timer,closed=false,delay=1200;
+    const close=()=>{
+      closed=true;clearTimeout(timer);
+      if(child&&child.exitCode===null)child.kill();
+      sender.removeListener("destroyed",close);
+      sender.removeListener("did-start-navigation",close);
+    };
+    sender.once("destroyed",close);
+    sender.once("did-start-navigation",close);
+    subscription={token,close};
+    function connect(){
+      if(closed||sender.isDestroyed())return;
+      const entry=path.resolve(REPO_ROOT,"../jarvis/mesh/terminal.py");
+      child=spawn("python",["-B","-X","utf8",entry,"follow"],{windowsHide:true,stdio:["pipe","pipe","ignore"]});
+      child.on("error",()=>{});
+      child.stdin.on("error",()=>{});
+      child.stdin.end(JSON.stringify(device));
+      const lines=require("node:readline").createInterface({input:child.stdout});
+      lines.on("line",raw=>{
+        if(closed||sender.isDestroyed())return;
+        try{
+          const kernel=JSON.parse(raw);
+          if(!Array.isArray(kernel.plugins))return;
+          delay=1200;sender.send("qilo:flow-data",{token,kernel});
+        }catch{}
+      });
+      child.once("close",()=>{
+        if(closed||sender.isDestroyed())return;
+        sender.send("qilo:flow-data",{token,kernel:null});
+        timer=setTimeout(connect,delay);delay=Math.min(15000,2*delay);
+      });
+    }
+    connect();
+  });
   ipcMain.handle("jarvis:kernel", async (event, input) => {
     if (event.sender !== mainWindow?.webContents || event.senderFrame !== mainWindow.webContents.mainFrame ||
         JARVIS_WEB_URL || !event.sender.getURL().startsWith("file:")) return null;
@@ -1913,7 +1955,7 @@ app.whenReady().then(() => {
       if(!res.ok)return {error:res.status===409?"请等待本轮对话结束":"工具列表暂不可用"};
       return await res.json();
     }
-    if(!["list","run","toggle","approve","cancel","retry","drive","bind","permission"].includes(input?.op))return null;
+    if(!["list","run","toggle","approve","cancel","retry","drive","bind","permission","talk","halt"].includes(input?.op))return null;
     const nativeWindow=mainWindow;
     input={...input,file:null,tests:"syntax"};
     if(input.op==="bind"&&!input.remove){
@@ -1938,7 +1980,7 @@ app.whenReady().then(() => {
     }
     const entry=path.resolve(REPO_ROOT,"../jarvis/mesh/terminal.py");
     return new Promise(resolve=>{
-      const proc=execFile("python",["-B","-X","utf8",entry],{windowsHide:true,timeout:input.op==="drive"?100000:15000,maxBuffer:262144},
+      const proc=execFile("python",["-B","-X","utf8",entry],{windowsHide:true,timeout:input.op==="drive"?100000:15000,maxBuffer:524288},
         (err,stdout)=>{if(!err)try{return resolve(JSON.parse(stdout))}catch{}resolve(null)});
       proc.stdin.on("error",()=>{});
       proc.stdin.end(JSON.stringify(input));

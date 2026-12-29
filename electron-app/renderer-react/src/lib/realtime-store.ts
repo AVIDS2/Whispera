@@ -115,6 +115,7 @@ type DesktopApp = {
   onTextEvent?:(listener:(event:VoiceEvent)=>void)=>()=>void
   onActivity?: (callback:(jobs:import("@/components/companion/task-center").Center["jobs"])=>void)=>()=>void
   onNotice?: (callback:(data:{body:string;id:string})=>void)=>()=>void
+  followKernel?: (device:string,callback:(kernel:import("@/components/companion/task-center").Center|null)=>void)=>()=>void
   kernel?: (request:Record<string,unknown>) => Promise<import("@/components/companion/task-center").Reply|null>
   computerLoad?: () => Promise<{total:number;idle:number;memory:number;free:number;uptime:number}|null>
   meshStatus?: () => Promise<MeshInfo | null>
@@ -583,7 +584,21 @@ class RealtimeStore {
       case "drive.reply":window.dispatchEvent(new CustomEvent("drive.reply",{detail:event}));break
       case "state":{
         const signature=JSON.stringify(event)
-        if(signature!==this.phoneSignature){this.phoneSignature=signature;this.update({phone:event})}
+        if(signature!==this.phoneSignature){
+          this.phoneSignature=signature
+          const shared=event.kernel?.flow
+          // The server owns completed portable turns. Never replace active ASR or wake TTS on replay.
+          if(shared&&!event.pcSpeech&&!this.currentUserId&&!this.currentAssistantId&&
+              !shared.turns.some(t=>["queued","running"].includes(t.phase))){
+            const messages:ConversationMessage[]=[]
+            for(const t of shared.turns){
+              const createdAt=(t.stamp??0)*1000
+              messages.push({id:"shared-"+t.id+"-q",role:"user",text:t.question,createdAt})
+              messages.push({id:"shared-"+t.id+"-a",role:"assistant",text:t.answer||"本轮未完成，请核对任务记录",createdAt,error:t.phase!=="done"})
+            }
+            this.update({phone:event,messages})
+          }else this.update({phone:event})
+        }
         break
       }
       case "paired": this.update({connection:"live",mobileLabel:event.portable&&!event.desktop?"随身在线":"已连接",phoneVoice:event.voice,serviceReady:true,...(!this.state.serviceReady?{error:""}:{})}); native("volume",String(this.state.volume));break
