@@ -3,7 +3,7 @@ import { Cpu, MemoryStick, History, ListChecks, PanelsTopLeft, Blocks, Wrench, A
 import type { MeshInfo } from "@/lib/realtime-store"
 
 const links=[
-  ["任务","任务进度",ListChecks],["工作台","资料与提醒",PanelsTopLeft],
+  ["实时","实时智能体",CircuitBoard],["任务","任务进度",ListChecks],["工作台","资料与提醒",PanelsTopLeft],
   ["插件","跨端插件",Blocks],["本机","可用工具",Wrench],
   ["会话","会话记录",History],["模型","模型与语音",AudioLines],
 ] as const

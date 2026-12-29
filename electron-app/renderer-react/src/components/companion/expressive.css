@@ -196,3 +196,34 @@
 .handset .setup-phone details[open] {padding-bottom:25px}
 .handset .setup-phone details[open] input {scroll-margin-bottom:80px}
 .handset .setup-phone details .phone-primary {margin-top:8px}
+
+/* One surface per settings group, with inset separators. */
+.companion-pane[data-slot=sheet-content][data-side=right]{border:none;box-shadow:0 6px 22px #07142818}
+.companion-pane :is(.character-options .option-group,.api-list:not(:has(.api-editor)),.api-editor fieldset,.phone-services,.session-options [data-slot=item-group]){
+  border-radius:23px;overflow:hidden;background:var(--panel-card);gap:0;border:0
+}
+.companion-pane :is(.character-options .option-group,.api-list:not(:has(.api-editor)),.api-editor fieldset,.phone-services,.session-options [data-slot=item-group])>:is(div,label,button){
+  background:transparent;border-radius:0;border:0;position:relative;box-shadow:none
+}
+.companion-pane :is(.character-options .option-group,.api-list:not(:has(.api-editor)),.api-editor fieldset,.phone-services,.session-options [data-slot=item-group])>:is(div,label,button)+:is(div,label,button)::before{
+  position:absolute;content:"";top:0;left:17px;right:17px;height:1px;background:color-mix(in srgb,var(--pane-secondary) 14%, transparent)
+}
+.companion-pane .api-list .api-choice+.api-choice::before{left:68px}
+.companion-pane .api-list button:hover,.companion-pane .api-editor .model-row:hover{background:color-mix(in srgb,var(--tone) 9%,transparent)}
+.companion-pane .pane-details :is(input[data-slot=input],textarea,[data-slot=select-trigger]){
+  height:44px;padding:0 14px;border-radius:15px;border:none;background:var(--pane-bg);color:var(--pane-ink);box-shadow:none;font-size:14px
+}
+.companion-pane .pane-details input[data-slot=input]:focus-visible{outline:2px solid var(--tone);outline-offset:0}
+.companion-pane .pane-details [data-slot=field-group] button.w-full{height:44px;border-radius:24px;background:var(--tone);color:var(--on-tone);border:0;box-shadow:none;font-weight:550}
+.companion-pane .pane-details [data-slot=field-label]{color:var(--pane-secondary);font-weight:500;font-size:13px;margin-inline:5px}
+.companion-pane .pane-details{border-radius:22px}
+.companion-pane .pane-nav{margin-bottom:6px}
+.companion-pane .pane-page{scrollbar-width:thin;scrollbar-color:var(--pane-stroke) transparent}
+
+.companion-pane .api-list:has(.api-editor){overflow:visible;background:transparent;border-radius:0}
+.companion-pane .api-list:has(.api-editor) .api-editor{background:transparent}
+.companion-shell .phone-page .phone-services{border-radius:21px;overflow:hidden;gap:0;background:var(--panel-card)}
+.companion-shell .phone-page .phone-services>div{position:relative;border-radius:0;background:none}
+.phone-page .phone-services>div+div:before{content:"";background:var(--line);height:1px;position:absolute;top:0;left:16px;right:16px}
+.provider-dialog[data-slot=dialog-content] [data-slot=command-input-wrapper] [data-slot=input-group]{border-radius:24px;min-height:42px;padding-inline:7px}
+.provider-dialog[data-slot=dialog-content] [data-slot=command-item]{border-radius:17px}

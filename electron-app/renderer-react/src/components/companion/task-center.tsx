@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react"
 import { Check, ChevronRight, CirclePlay, Clock3, Cpu, Layers3, LoaderCircle, LockKeyhole, Search, Smartphone } from "lucide-react"
 import { native, phoneSend, useRealtimeStore } from "@/lib/realtime-store"
 import "./task-center.css"
+import {LiveStudio} from "./live-studio"
 import {SharedThread,type Flow} from "./shared-thread"
 import {ServiceAccess,serviceTitle,type ServiceGrant} from "./service-access"
 import {LifePanel} from "./life-panel"
@@ -9,8 +10,8 @@ import {Initiative,type Goal} from "./initiative"
 import {Workbench} from "./workbench"
 
 type Plugin={key:string;name:string;sites:string;hint:string;enabled:boolean;locked:boolean;confirm:boolean}
-type Step={site:string;state:string;text:string;attempt:number}
-type Job={delegate?:string;canClean?:boolean;name:string;id:string;kind:string;state:string;steps:Step[];arg:string;origin:string;result:string;created:number}
+type Step={stamp?:number;metrics?:Record<string,number>;site:string;state:string;text:string;attempt:number}
+type Job={transfer?:{verified:number;size:number};delegate?:string;canClean?:boolean;name:string;id:string;kind:string;state:string;steps:Step[];arg:string;origin:string;result:string;created:number}
 type Tool={name:string;description:string;active:boolean}
 export type Center={initiative?:Goal|null;flow?:Flow|null;permissions?:ServiceGrant[];watches?:string[];nextWeekly?:number;edge?:boolean;plugins:Plugin[];jobs:Job[];online:string[]}
 export type Reply={routes?:Record<string,string>;page?:Flow;project?:string;device?:string;devices?:string[];kernel?:Center;tools?:Tool[];error?:string}
@@ -19,7 +20,7 @@ const sites:Record<string,string>={vps:"VPS",pc:"电脑",phone:"手机",x3:"X3",
 const badges:Record<string,string>={health:"多端体检",inbox:"收件箱",focus:"专注计时",briefing:"今日简报"}
 const names:Record<string,string>={read:"读取文件",write:"写入文件",ls:"浏览目录",find:"查找文件",grep:"搜索内容",edit:"编辑文件",bash:"命令行",powershell:"PowerShell",terminal_task:"随身任务中心",mesh_agent:"跨端协调",screen_action:"屏幕操作",screen_snapshot:"屏幕截图",screen_state:"窗口状态",desktop_tools:"桌面操作",environment_memory:"环境记忆",delegate_task:"委派任务",cancel_task:"取消委派",retry_task:"重试委派",cleanup_task_history:"清理委派历史",show_assistant_expression:"伙伴表情",set_tts_voice:"语音音色",set_assistant_standby:"待机控制",netease_music:"网易云音乐",youtube_media:"视频播放"}
 
-export function TaskCenter({phone,page,onTasks,entry}:{entry?:{tab:string;shared?:boolean};phone?:Center;page?:"任务"|"插件"|"工作台";onTasks?:()=>void}){
+export function TaskCenter({phone,page,onTasks,entry}:{entry?:{tab:string;shared?:boolean};phone?:Center;page?:"实时"|"任务"|"插件"|"工作台";onTasks?:()=>void}){
   const [tab,setTab]=useState(entry?.tab??"任务")
   useEffect(()=>{if(entry){setTab(entry.tab);setQuery("");setError("")}},[entry])
   useEffect(()=>{
@@ -40,7 +41,8 @@ export function TaskCenter({phone,page,onTasks,entry}:{entry?:{tab:string;shared
   const [error,setError]=useState("")
   const generation=useRef(0)
   const lock=useRef(false)
-  const session=useRealtimeStore().sessionId
+  const {sessionId:session,phone:phoneState}=useRealtimeStore()
+  const phoneConnected=phoneState?.cloud===true
   const dispatch=useCallback(async (op:string, fields:Record<string,unknown>={})=>{
     if(!desktop){
       if(lock.current)return
@@ -70,7 +72,7 @@ export function TaskCenter({phone,page,onTasks,entry}:{entry?:{tab:string;shared
     if(!desktop)return
     const load=()=>void refresh.current(view==="本机"?"tools":"list")
     load()
-    const t=window.setInterval(()=>{if(!document.hidden&&view==="任务"&&!lock.current)load()},data?.device&&window.desktopApp?.followKernel?30000:5500)
+    const t=window.setInterval(()=>{if(!document.hidden&&(view==="任务"||view==="实时")&&!lock.current)load()},data?.device&&window.desktopApp?.followKernel?30000:5500)
     return ()=>{window.clearInterval(t);generation.current++;lock.current=false}
   },[desktop,device,session,view,data?.device])
   const [disconnected,setDisconnected]=useState(false)
@@ -78,7 +80,7 @@ export function TaskCenter({phone,page,onTasks,entry}:{entry?:{tab:string;shared
   useEffect(()=>{
     setLive(undefined)
     setDisconnected(false)
-    if(!desktop||!data?.device||view!=="任务"||!window.desktopApp?.followKernel)return
+    if(!desktop||!data?.device||(view!=="任务"&&view!=="实时")||!window.desktopApp?.followKernel)return
     const selected=data.device
     return window.desktopApp.followKernel(selected,kernel=>{
       setDisconnected(!kernel)
@@ -110,22 +112,27 @@ export function TaskCenter({phone,page,onTasks,entry}:{entry?:{tab:string;shared
   const pending=center?.jobs.filter(j=>j.state==="confirm").length??0
   const matches=(s:string)=>s.toLowerCase().includes(query.toLowerCase().trim())
   return <section className="task-center">
-    {desktop&&<div className="tc-tabs">{["任务","工作台","插件","本机"].map(t=><button key={t} aria-pressed={view===t}
+    {desktop&&<div className="tc-tabs">{["实时","任务","工作台","插件","本机"].map(t=><button key={t} aria-pressed={view===t}
       onClick={()=>{setTab(t);setQuery("");setError("")}}>{t}{t==="任务"&&pending?" · "+pending:""}</button>)}</div>}
     {view!=="本机"&&desktop&&!!data?.devices?.length&&<select aria-label="配对设备" value={data.device}
       onChange={e=>{setDevice(e.target.value);setData(undefined);setArg("")}}>
       {data.devices.map(d=><option key={d}>{d}</option>)}</select>}
     {error&&<div role="alert">{error}</div>}
-    {!center&&view!=="本机"&&view!=="工作台"&&!error&&<div className="tc-note">{busy?"正在连接随身服务…":desktop?"在设备中心配对手机并开启随身模式，即可共享任务。":"请检查 VPS 连接和服务版本。"}</div>}
-    {view==="工作台"&&<LifePanel key={data?.device??"local"} device={data?.device} paired={!!center}/>}
-    {center&&view==="工作台"&&<Workbench key={data?.device??"phone"} device={data?.device} project={data?.project}
+    {!center&&desktop&&view==="实时"&&!busy&&!error&&<section className="ls-welcome"><Layers3/><strong>连接你的第一台设备</strong>
+      <p>选择随身模式，授权对话、共享记忆和跨端插件。用手机扫码后，就能在这里查看设备数据和任务进度。</p>
+      <button onClick={()=>void window.desktopApp?.phoneOpen?.().catch(()=>setError("设备中心未启动，请检查本机网关"))}><Smartphone/>连接手机</button>
+    </section>}
+    {!center&&!(desktop&&view==="实时"&&!busy)&&view!=="本机"&&view!=="工作台"&&!error&&<div className="tc-note">{busy?"正在连接随身服务…":desktop?"在设备中心配对手机并开启随身模式，即可共享任务。":"请检查 VPS 连接和服务版本。"}</div>}
+    {view==="实时"&&center&&<LiveStudio key={"LiveStudio-"+(data?.device??"phone")} center={center} offline={desktop?disconnected:!phoneConnected} busy={busy} send={(op,m)=>void dispatch(op,m)}/>}
+    {view==="工作台"&&<LifePanel key={"LifePanel-"+(data?.device??"local")} device={data?.device} paired={!!center}/>}
+    {center&&view==="工作台"&&<Workbench key={"Workbench-"+(data?.device??"phone")} device={data?.device} project={data?.project}
       canCode={options.some(p=>p.key==="code")} canRead={options.some(p=>p.key==="library")}
       onTask={()=>{setTab("任务");onTasks?.()}}/>}
     {center&&view==="任务"&&<>
       {!center.flow&&entry?.shared&&<p className="tc-note">请在配对时开启随身模式、对话与共享记忆。</p>}
       {center.flow&&<Initiative key={"goal-"+(data?.device??"phone")} center={center} busy={busy||disconnected}
         send={fields=>void dispatch("initiative",fields)}/>}
-      {center.flow&&<SharedThread key={data?.device??"phone"} flow={center.flow} initialOpen={entry?.shared} offline={disconnected} busy={busy}
+      {center.flow&&<SharedThread key={"SharedThread-"+(data?.device??"phone")} flow={center.flow} initialOpen={entry?.shared} offline={disconnected} busy={busy}
         send={(op,fields)=>void dispatch(op,fields)} openJob={id=>{
           const job=document.getElementById("paired-job-"+id)
           if(job){job.scrollIntoView({behavior:"smooth",block:"center"});job.focus({preventScroll:true})}

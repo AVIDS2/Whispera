@@ -4,7 +4,7 @@ import type {Center} from "./task-center"
 import "./initiative.css"
 
 type Sample={fresh:boolean;stamp:number;metrics:Record<string,number>}
-type Run={uid:string;owner:string;stamp:number;mode:string;summary:string;cause:string;evidence:string[];feedback:string;delivered:number;
+type Run={analysis?:string;uid:string;owner:string;stamp:number;mode:string;summary:string;cause:string;evidence:string[];feedback:string;delivered:number;
   jobs:{id:string;name:string;state:string;result:string}[]}
 export type Goal={goal:string;preference:string;quietFrom:number;quietTo:number;interval:number;learn:boolean;
   samples:Record<string,Sample>;events:boolean;due:number;next:string;memory:{id:string;text:string}[];runs:Run[]}
@@ -14,9 +14,9 @@ const status:Record<string,string>={running:"执行中",notify:"主动提醒",qu
   failed:"未完成",interrupted:"已中断",done:"已完成",confirm:"待确认",queued:"排队中",cancelled:"已取消",partial:"部分完成"}
 const demo="比较各端可用空间。调用系统诊断核实 VPS 磁盘，结合实际回执推荐文件存放位置。第一次请主动通知我，之后仅在出现明显变化时提醒。"
 const stamp=(t:number)=>new Date(t*1000).toLocaleTimeString("zh-CN",{hour12:false})
-export function Initiative({center,busy,send}:{center:Center;busy:boolean;send:(m:Record<string,unknown>)=>void}){
+export function Initiative({center,busy,send,compact}:{compact?:boolean;center:Center;busy:boolean;send:(m:Record<string,unknown>)=>void}){
   const data=center.initiative
-  const [open,show]=useState(!!data)
+  const [open,show]=useState(!!data&&!compact)
   const [goal,setGoal]=useState(demo)
   const [minutes,setMinutes]=useState(30)
   const [pref,preference]=useState("")
