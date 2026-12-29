@@ -1913,7 +1913,7 @@ app.whenReady().then(() => {
       if(!res.ok)return {error:res.status===409?"请等待本轮对话结束":"工具列表暂不可用"};
       return await res.json();
     }
-    if(!["list","run","toggle","approve","cancel","retry","drive","bind"].includes(input?.op))return null;
+    if(!["list","run","toggle","approve","cancel","retry","drive","bind","permission"].includes(input?.op))return null;
     const nativeWindow=mainWindow;
     input={...input,file:null,tests:"syntax"};
     if(input.op==="bind"&&!input.remove){

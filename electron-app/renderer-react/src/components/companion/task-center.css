@@ -45,3 +45,20 @@
 .tc-result,.tc-step{user-select:text;white-space:pre-line;overflow-wrap:anywhere}
 .task-center .tc-run+.tc-run{margin-top:8px}
 .task-center .tc-run select{flex:1;min-width:0;text-overflow:ellipsis}
+
+.task-center .svc-access{margin:14px 0 4px;padding:14px;border-radius:18px;background:var(--glass);color:var(--ink);text-align:left}
+.svc-access :is(header,footer,.svc-header,.svc-levels,label){display:flex;align-items:center;gap:7px}
+.companion-shell .task-center .svc-access button{display:flex;align-items:center;justify-content:center;gap:5px;font:inherit;color:var(--tint);margin:0;background:transparent;border:0;padding:8px;border-radius:14px;min-height:36px}
+.companion-shell .task-center .svc-access header button{margin-left:auto;font-size:12px;background:var(--well)}
+.svc-access p,.svc-access small{display:block;color:var(--muted);font-size:12px;line-height:1.6;margin:4px 0 8px}
+.svc-entry{border-top:1px solid var(--line);padding:4px 0}
+.companion-shell .task-center .svc-access .svc-header{width:100%;text-align:left;color:var(--ink);padding:9px 0;min-height:52px}
+.svc-header span{flex:1;min-width:0}.svc-header b{font-size:12px;color:var(--tint);font-weight:500}.svc-header small{margin:2px 0 0}
+.svc-header[aria-expanded=true] svg{transform:rotate(180deg)}
+.svc-levels{padding:3px;gap:2px;background:var(--well);border-radius:18px}
+.companion-shell .task-center .svc-levels button{flex:1;min-width:0;font-size:12px;padding:6px 1px;color:var(--muted)}
+.companion-shell .task-center .svc-levels [aria-pressed=true],.companion-shell .task-center .svc-access .svc-save{background:var(--ink);color:var(--glass)}
+.svc-access footer{justify-content:flex-end;margin-top:9px}
+.companion-shell .task-center .svc-access input[type=checkbox]{width:16px;height:16px;padding:0;margin:0;accent-color:var(--tint)}
+.svc-access label{font-size:12px}.svc-access button:disabled{opacity:.55}
+@media(prefers-reduced-motion:no-preference){.svc-edit{animation:island-arrive .18s var(--curve)}.svc-header svg{transition:transform .18s}}

@@ -2,14 +2,15 @@ import { useCallback, useEffect, useRef, useState } from "react"
 import { Check, ChevronRight, CirclePlay, Clock3, Cpu, Layers3, LoaderCircle, LockKeyhole, Search, Smartphone } from "lucide-react"
 import { native, phoneSend, useRealtimeStore } from "@/lib/realtime-store"
 import "./task-center.css"
+import {ServiceAccess,serviceTitle,type ServiceGrant} from "./service-access"
 import {LifePanel} from "./life-panel"
 import {Workbench} from "./workbench"
 
 type Plugin={key:string;name:string;sites:string;hint:string;enabled:boolean;locked:boolean;confirm:boolean}
 type Step={site:string;state:string;text:string;attempt:number}
-type Job={name:string;id:string;kind:string;state:string;steps:Step[];arg:string;origin:string;result:string;created:number}
+type Job={canClean?:boolean;name:string;id:string;kind:string;state:string;steps:Step[];arg:string;origin:string;result:string;created:number}
 type Tool={name:string;description:string;active:boolean}
-export type Center={watches?:string[];nextWeekly?:number;edge?:boolean;plugins:Plugin[];jobs:Job[];online:string[]}
+export type Center={permissions?:ServiceGrant[];watches?:string[];nextWeekly?:number;edge?:boolean;plugins:Plugin[];jobs:Job[];online:string[]}
 export type Reply={project?:string;device?:string;devices?:string[];kernel?:Center;tools?:Tool[];error?:string}
 const states:Record<string,string>={confirm:"待确认",queued:"等待终端",running:"执行中",done:"已完成",partial:"部分完成",failed:"失败",cancelled:"已取消"}
 const sites:Record<string,string>={vps:"VPS",pc:"电脑",phone:"手机",x3:"X3",desktop:"电脑",agent:"智能体",routine:"自动交付"}
@@ -80,10 +81,16 @@ export function TaskCenter({phone,page,onTasks,entry}:{entry?:{tab:string};phone
   const [dest,setDest]=useState("x3")
   const [verb,setVerb]=useState("start")
   const [service,setService]=useState("metrics")
-  const alias=service==="custom"?arg.trim():service
+  const grants=center?.permissions?.filter(item=>item.site===target)??[]
+  const authorized=grants.filter(g=>g.level>0)
+  const currentGrant=authorized.find(g=>g.alias===service)
+  const alias=service==="monitor"?"monitor":currentGrant?.alias??""
+  const [storeSite,setStoreSite]=useState("pc")
+  const [fileAction,setFileAction]=useState("scan")
   const linux=selected?.key==="diagnose"||selected?.key==="service"||selected?.key==="rollback"||selected?.key==="release"
   const input=selected?.key==="diagnose"?target+"|"+metric:selected?.key==="rollback"?target:
-    selected?.key==="service"?(alias?target+"|"+verb+"|"+alias:""):
+    selected?.key==="workdir"?(["read","find"].includes(fileAction)&&!arg.trim()?"":storeSite+"|"+fileAction+(["read","find"].includes(fileAction)?"|"+arg.trim():"")):
+    selected?.key==="service"?(alias&&(!["watch","unwatch"].includes(verb)||currentGrant?.level===2)?target+"|"+verb+"|"+alias:""):
     selected?.key==="release"&&arg.trim()?target+"|"+arg.trim():
     selected?.key==="transfer"&&arg.trim()&&source!==dest?source+"|"+dest+"|"+arg.trim():selected?.key==="transfer"?"":arg.trim()
   const pending=center?.jobs.filter(j=>j.state==="confirm").length??0
@@ -102,8 +109,8 @@ export function TaskCenter({phone,page,onTasks,entry}:{entry?:{tab:string};phone
       onTask={()=>{setTab("任务");onTasks?.()}}/>}
     {center&&view==="任务"&&<>
       <div className="tc-line"><Layers3/><strong>跨端任务</strong><span>{center.online.map(s=>sites[s]).join(" · ")} 在线</span></div>
-      {options.some(p=>p.key==="fusion")&&<>
-        <div className="tc-shortcuts">{[["fusion","联合分析"],["dispatch","送报告到电脑"],["diagnose","系统诊断"],["transfer","跨端传送"],["service","服务管理"],["audit","操作记录"]].map(([key,title])=>options.some(p=>p.key===key)&&<button key={key} aria-pressed={selected?.key===key} onClick={()=>{setKind(key);setArg("")}}>{title}</button>)}</div>
+      {options.some(p=>["fusion","dispatch","diagnose","transfer","service","workdir","audit"].includes(p.key))&&<>
+        <div className="tc-shortcuts">{[["fusion","联合分析"],["dispatch","送报告到电脑"],["diagnose","系统诊断"],["transfer","跨端传送"],["service","服务与权限"],["workdir","文件与清理"],["audit","操作记录"]].map(([key,title])=>options.some(p=>p.key===key)&&<button key={key} aria-pressed={selected?.key===key} onClick={()=>{setKind(key);setArg("")}}>{title}</button>)}</div>
         {center.watches?.map(v=>{
           const [site,,alias]=v.split("|")
           return <div className="tc-note" key={v}>{sites[site]} · {alias==="monitor"?"资源监测":alias+" 自动恢复"} 已开启
@@ -118,29 +125,37 @@ export function TaskCenter({phone,page,onTasks,entry}:{entry?:{tab:string};phone
         <button disabled={busy} onClick={()=>dispatch("toggle",{kind:"autoweek",enabled:false})}>关闭自动交付</button></div>}
       {selected&&<div className="tc-box">
         <div className="tc-run"><select aria-label="选择任务" value={selected.key} onChange={e=>{setKind(e.target.value);setArg("")}}>
-          {options.map(p=><option key={p.key} value={p.key}>{badges[p.key]??p.name}</option>)}</select>
+          {options.filter(p=>p.key!=="cleanup").map(p=><option key={p.key} value={p.key}>{badges[p.key]??p.name}</option>)}</select>
         <button disabled={busy||!!selected.hint&&!input} onClick={()=>{void dispatch("run",{kind:selected.key,arg:selected.hint?input:""});setArg("")}}><CirclePlay/>{selected.confirm?"创建":"运行"}</button></div>
         {linux&&<div className="tc-run">
-          <select aria-label="目标设备" value={target} onChange={e=>{setTarget(e.target.value);setMetric("overview");if(service==="accelerator")setService("metrics")}}><option value="x3">X3 开发板</option><option value="vps">VPS 服务器</option></select>
+          <select aria-label="目标设备" value={target} onChange={e=>{setTarget(e.target.value);setVerb("start");setMetric("overview");if(service==="accelerator")setService("metrics")}}><option value="x3">X3 开发板</option><option value="vps">VPS 服务器</option></select>
           {selected.key==="diagnose"&&<select aria-label="诊断项目" value={metric} onChange={e=>setMetric(e.target.value)}>
             {Object.entries({overview:"资源概览",disk:"磁盘空间",network:"网络接口",process:"进程占用",services:"服务状态",logs:"运行日志",files:"交换区文件",releases:"已发布版本",...target==="x3"?{bpu:"BPU 占用",ros:"ROS 2 自检"}:{}}).map(([id,label])=><option key={id} value={id}>{label}</option>)}
           </select>}
-          {selected.key==="service"&&<select aria-label="服务操作" value={verb} onChange={e=>setVerb(e.target.value)}>{Object.entries({start:"启动",stop:"停止",restart:"重启",...service==="monitor"?{}:{watch:"开启故障巡检",unwatch:"关闭故障巡检"}}).map(([id,label])=><option key={id} value={id}>{label}</option>)}</select>}
+          {selected.key==="service"&&<select aria-label="服务操作" value={verb} disabled={!alias} onChange={e=>setVerb(e.target.value)}>{Object.entries({start:"启动",stop:"停止",restart:"重启",...currentGrant?.level!==2?{}:{watch:"开启故障巡检",unwatch:"关闭故障巡检"}}).map(([id,label])=><option key={id} value={id}>{label}</option>)}</select>}
         </div>}
         {selected.key==="service"&&<div className="tc-run">
-          <select aria-label="选择服务" value={service} onChange={e=>{setService(e.target.value);setArg("");setVerb("start")}}>
-            <option value="metrics">系统资源采样</option>
-            {target==="x3"&&<option value="accelerator">图片分类与 ROS 自检</option>}
+          <select aria-label="选择服务" value={alias} onChange={e=>{setService(e.target.value);setArg("");setVerb("start")}}>
+            {!alias&&<option disabled value="">请先在下方授权服务</option>}
+            {authorized.map(g=><option value={g.alias} key={g.alias}>{serviceTitle(g.alias)}</option>)}
             <option value="monitor">每分钟资源巡检</option>
-            <option value="custom">其他已授权服务</option>
           </select>
           <button disabled={busy||!options.some(p=>p.key==="diagnose")} onClick={()=>dispatch("run",{kind:"diagnose",arg:target+"|services"})}>查状态</button>
+        </div>}
+        {selected.key==="service"&&<ServiceAccess key={(data?.device??"phone")+target} grants={grants} site={target} busy={busy} desktop={desktop}
+          canRefresh={options.some(p=>p.key==="diagnose")} refresh={()=>void dispatch("run",{kind:"diagnose",arg:target+"|services"})}
+          save={fields=>{setVerb("start");setService(String(fields.alias));void dispatch("permission",fields)}}/>}
+        {selected.key==="workdir"&&<div className="tc-run">
+          <select aria-label="存储设备" value={storeSite} onChange={e=>setStoreSite(e.target.value)}>{["pc","x3","vps"].map(key=><option key={key} value={key}>{sites[key]}</option>)}</select>
+          <select aria-label="文件操作" value={fileAction} onChange={e=>{setFileAction(e.target.value);setArg("")}}>
+            <option value="scan">清理预览</option><option value="list">按大小排列</option><option value="find">查找文件</option><option value="read">阅读文本</option>
+          </select>
         </div>}
         {selected.key==="transfer"&&<div className="tc-run">{[source,dest].map((value,i)=><select aria-label={i?"接收端":"发送端"} value={value} key={i} onChange={e=>(i?setDest:setSource)(e.target.value)}>
           {Object.entries({library:"随身文件库",pc:"电脑",x3:"X3",vps:"VPS"}).map(([id,label])=><option key={id} value={id}>{i?"到":"从"}{label}</option>)}
         </select>)}</div>}
-        {selected.hint&&(selected.key!=="service"||service==="custom")&&!["diagnose","rollback"].includes(selected.key)&&<input maxLength={150} value={arg} aria-label={selected.hint} placeholder={({transfer:"文件名（含扩展名）",service:"请输入已授权的服务别名",release:"已验证的编程任务编号",inference:"X3 交换区图片名"} as Record<string,string>)[selected.key]??selected.hint} onChange={e=>setArg(e.target.value)}/>}
-        <div className="tc-note">{selected.key==="service"?(service==="metrics"?"系统每 5 秒采样。异常退出或卡死会自动重启。手动停止后保持停止，直到再次启动或设备重启。":service==="accelerator"?"仅控制栖络的推理入口。停止后暂停图片分类和 ROS 自检。":service==="monitor"?"每分钟检查一次资源，异常时通知。":"仅可操作管理员授权的服务。可先查状态获取别名。"):selected.key==="transfer"?"单文件最多 8 MiB。电脑交换区在文档下的 Qilo Exchange 配对目录。":selected.key==="dispatch"?"各端并行采样，离线项单独标明。报告将保存到电脑文档下的 Qilo Exchange。":selected.key==="inference"?"先将不超过 2 MiB 的 JPG 或 PNG 送到 X3。推理仅在 BPU 空闲时运行。":selected.key==="release"||selected.key==="rollback"?"切换已验证的代码快照，不自动运行。":selected.key==="health"?"自动汇总已启用的终端，离线项将单独标记":selected.key==="autoweek"?"确认后替换原计划，每周自动写入电脑收件箱，可随时关闭":selected.key==="handoff"?"确认后由 X3 生成周报，电脑上线后收件，最多等待 24 小时":selected.key==="code"?"确认后会将所选源码发送至桌面模型，改动只进独立分支":selected.key==="weekly"?"汇总最近 7 天的进展、阻碍、计划、资料和开销":selected.confirm?"请核对任务卡，确认后执行":"在 "+selected.sites.split(" ").map(s=>sites[s]).join("、")+" 执行"}</div>
+        {selected.hint&&selected.key!=="service"&&(selected.key!=="workdir"||["read","find"].includes(fileAction))&&!["diagnose","rollback"].includes(selected.key)&&<input maxLength={150} value={arg} aria-label={selected.hint} placeholder={({workdir:fileAction==="find"?"文件名关键词":"文本文件名（含扩展名）",transfer:"文件名（含扩展名）",service:"请输入已授权的服务别名",release:"已验证的编程任务编号",inference:"X3 交换区图片名"} as Record<string,string>)[selected.key]??selected.hint} onChange={e=>setArg(e.target.value)}/>}
+        <div className="tc-note">{selected.key==="workdir"?"仅访问本配对交换区。预览不会删除文件，只统计超过 24 小时的传输临时文件。":selected.key==="service"?(!alias?"刷新列表，展开服务并设置权限，随后可在此创建操作。":service==="metrics"?"系统每 5 秒采样。异常退出或卡死会自动重启。手动停止后保持停止，直到再次启动或设备重启。":service==="accelerator"?"仅控制栖络的推理入口。停止后暂停图片分类和 ROS 自检。":service==="monitor"?"每分钟检查一次资源，异常时通知。":"仅可操作管理员授权的服务。可先查状态获取别名。"):selected.key==="transfer"?"单文件最多 8 MiB。电脑交换区在文档下的 Qilo Exchange 配对目录。":selected.key==="dispatch"?"各端并行采样，离线项单独标明。报告将保存到电脑文档下的 Qilo Exchange。":selected.key==="inference"?"先将不超过 2 MiB 的 JPG 或 PNG 送到 X3。推理仅在 BPU 空闲时运行。":selected.key==="release"||selected.key==="rollback"?"切换已验证的代码快照，不自动运行。":selected.key==="health"?"自动汇总已启用的终端，离线项将单独标记":selected.key==="autoweek"?"确认后替换原计划，每周自动写入电脑收件箱，可随时关闭":selected.key==="handoff"?"确认后由 X3 生成周报，电脑上线后收件，最多等待 24 小时":selected.key==="code"?"确认后会将所选源码发送至桌面模型，改动只进独立分支":selected.key==="weekly"?"汇总最近 7 天的进展、阻碍、计划、资料和开销":selected.confirm?"请核对任务卡，确认后执行":"在 "+selected.sites.split(" ").map(s=>sites[s]).join("、")+" 执行"}</div>
       </div>}
       {!center.jobs.length&&<div className="tc-empty"><Clock3/>还没有任务</div>}
       {center.jobs.map(j=><article key={j.id} data-state={j.state}>
@@ -148,6 +163,7 @@ export function TaskCenter({phone,page,onTasks,entry}:{entry?:{tab:string};phone
         <div className="tc-note">{sites[j.origin]} · {new Date(j.created*1000).toLocaleString("zh-CN",{month:"numeric",day:"numeric",hour:"2-digit",minute:"2-digit"})}{j.arg?" · "+j.arg:""}</div>
         {j.steps.length>1?j.steps.map((s,i)=><div className="tc-step" key={s.site+i}><b>{j.kind==="dispatch"&&i===j.steps.length-1?"交付":sites[s.site]}</b>{s.text||states[s.state]}</div>):j.result&&<div className="tc-result">{j.result}</div>}
         {j.steps.length>1&&j.result&&["fusion","dispatch"].includes(j.kind)&&<div className="tc-result">{j.result.split("\n")[0]}</div>}
+        {j.canClean&&options.some(p=>p.key==="cleanup")&&<button disabled={busy} onClick={()=>dispatch("run",{kind:"cleanup",arg:j.steps[0].site+"|"+j.id})}>核对清理范围</button>}
         {j.kind==="code"&&j.state==="done"&&options.some(p=>p.key==="release")&&<button onClick={()=>{setArg(j.id);setKind("release")}}>选择此分支发布</button>}
         {j.state==="confirm"&&j.kind==="service"&&j.arg.includes("|watch|")&&<div className="tc-note">确认后将持续巡检。连续两次失败才尝试恢复，成功后间隔至少 10 分钟。主动停止不会触发恢复。</div>}
         {j.steps[0]?.state==="done"&&["weekly","handoff","lookup","ledger","fusion","dispatch","diagnose","audit"].includes(j.kind)&&<button onClick={async()=>{
