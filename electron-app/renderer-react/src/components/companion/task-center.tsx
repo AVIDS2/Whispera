@@ -79,9 +79,11 @@ export function TaskCenter({phone,page,onTasks,entry}:{entry?:{tab:string};phone
   const [source,setSource]=useState("library")
   const [dest,setDest]=useState("x3")
   const [verb,setVerb]=useState("start")
+  const [service,setService]=useState("metrics")
+  const alias=service==="custom"?arg.trim():service
   const linux=selected?.key==="diagnose"||selected?.key==="service"||selected?.key==="rollback"||selected?.key==="release"
   const input=selected?.key==="diagnose"?target+"|"+metric:selected?.key==="rollback"?target:
-    selected?.key==="service"?target+"|"+verb+"|"+(arg.trim()||"monitor"):
+    selected?.key==="service"?(alias?target+"|"+verb+"|"+alias:""):
     selected?.key==="release"&&arg.trim()?target+"|"+arg.trim():
     selected?.key==="transfer"&&arg.trim()&&source!==dest?source+"|"+dest+"|"+arg.trim():selected?.key==="transfer"?"":arg.trim()
   const pending=center?.jobs.filter(j=>j.state==="confirm").length??0
@@ -119,17 +121,26 @@ export function TaskCenter({phone,page,onTasks,entry}:{entry?:{tab:string};phone
           {options.map(p=><option key={p.key} value={p.key}>{badges[p.key]??p.name}</option>)}</select>
         <button disabled={busy||!!selected.hint&&!input} onClick={()=>{void dispatch("run",{kind:selected.key,arg:selected.hint?input:""});setArg("")}}><CirclePlay/>{selected.confirm?"创建":"运行"}</button></div>
         {linux&&<div className="tc-run">
-          <select aria-label="目标设备" value={target} onChange={e=>{setTarget(e.target.value);setMetric("overview")}}><option value="x3">X3 开发板</option><option value="vps">VPS 服务器</option></select>
+          <select aria-label="目标设备" value={target} onChange={e=>{setTarget(e.target.value);setMetric("overview");if(service==="accelerator")setService("metrics")}}><option value="x3">X3 开发板</option><option value="vps">VPS 服务器</option></select>
           {selected.key==="diagnose"&&<select aria-label="诊断项目" value={metric} onChange={e=>setMetric(e.target.value)}>
             {Object.entries({overview:"资源概览",disk:"磁盘空间",network:"网络接口",process:"进程占用",services:"服务状态",logs:"运行日志",files:"交换区文件",releases:"已发布版本",...target==="x3"?{bpu:"BPU 占用",ros:"ROS 2 自检"}:{}}).map(([id,label])=><option key={id} value={id}>{label}</option>)}
           </select>}
-          {selected.key==="service"&&<select aria-label="服务操作" value={verb} onChange={e=>setVerb(e.target.value)}>{Object.entries({start:"启动",stop:"停止",restart:"重启",watch:"启用自动恢复",unwatch:"停止自动恢复"}).map(([id,label])=><option key={id} value={id}>{label}</option>)}</select>}
+          {selected.key==="service"&&<select aria-label="服务操作" value={verb} onChange={e=>setVerb(e.target.value)}>{Object.entries({start:"启动",stop:"停止",restart:"重启",...service==="monitor"?{}:{watch:"开启故障巡检",unwatch:"关闭故障巡检"}}).map(([id,label])=><option key={id} value={id}>{label}</option>)}</select>}
+        </div>}
+        {selected.key==="service"&&<div className="tc-run">
+          <select aria-label="选择服务" value={service} onChange={e=>{setService(e.target.value);setArg("");setVerb("start")}}>
+            <option value="metrics">系统资源采样</option>
+            {target==="x3"&&<option value="accelerator">图片分类与 ROS 自检</option>}
+            <option value="monitor">每分钟资源巡检</option>
+            <option value="custom">其他已授权服务</option>
+          </select>
+          <button disabled={busy||!options.some(p=>p.key==="diagnose")} onClick={()=>dispatch("run",{kind:"diagnose",arg:target+"|services"})}>查状态</button>
         </div>}
         {selected.key==="transfer"&&<div className="tc-run">{[source,dest].map((value,i)=><select aria-label={i?"接收端":"发送端"} value={value} key={i} onChange={e=>(i?setDest:setSource)(e.target.value)}>
           {Object.entries({library:"随身文件库",pc:"电脑",x3:"X3",vps:"VPS"}).map(([id,label])=><option key={id} value={id}>{i?"到":"从"}{label}</option>)}
         </select>)}</div>}
-        {selected.hint&&!["diagnose","rollback"].includes(selected.key)&&<input maxLength={150} value={arg} aria-label={selected.hint} placeholder={({transfer:"文件名（含扩展名）",service:"服务别名，默认 monitor",release:"已验证的编程任务编号",inference:"X3 交换区图片名"} as Record<string,string>)[selected.key]??selected.hint} onChange={e=>setArg(e.target.value)}/>}
-        <div className="tc-note">{selected.key==="service"?"monitor 每分钟检查一次资源。自动恢复只适用于预授权服务，连续两次失败才重启，至少间隔 10 分钟。":selected.key==="transfer"?"单文件最多 8 MiB。电脑交换区在文档下的 Qilo Exchange 配对目录。":selected.key==="dispatch"?"各端并行采样，离线项单独标明。报告将保存到电脑文档下的 Qilo Exchange。":selected.key==="inference"?"先将不超过 2 MiB 的 JPG 或 PNG 送到 X3。推理仅在 BPU 空闲时运行。":selected.key==="release"||selected.key==="rollback"?"切换已验证的代码快照，不自动运行。":selected.key==="health"?"自动汇总已启用的终端，离线项将单独标记":selected.key==="autoweek"?"确认后替换原计划，每周自动写入电脑收件箱，可随时关闭":selected.key==="handoff"?"确认后由 X3 生成周报，电脑上线后收件，最多等待 24 小时":selected.key==="code"?"确认后会将所选源码发送至桌面模型，改动只进独立分支":selected.key==="weekly"?"汇总最近 7 天的进展、阻碍、计划、资料和开销":selected.confirm?"请核对任务卡，确认后执行":"在 "+selected.sites.split(" ").map(s=>sites[s]).join("、")+" 执行"}</div>
+        {selected.hint&&(selected.key!=="service"||service==="custom")&&!["diagnose","rollback"].includes(selected.key)&&<input maxLength={150} value={arg} aria-label={selected.hint} placeholder={({transfer:"文件名（含扩展名）",service:"请输入已授权的服务别名",release:"已验证的编程任务编号",inference:"X3 交换区图片名"} as Record<string,string>)[selected.key]??selected.hint} onChange={e=>setArg(e.target.value)}/>}
+        <div className="tc-note">{selected.key==="service"?(service==="metrics"?"系统每 5 秒采样。异常退出或卡死会自动重启。手动停止后保持停止，直到再次启动或设备重启。":service==="accelerator"?"仅控制栖络的推理入口。停止后暂停图片分类和 ROS 自检。":service==="monitor"?"每分钟检查一次资源，异常时通知。":"仅可操作管理员授权的服务。可先查状态获取别名。"):selected.key==="transfer"?"单文件最多 8 MiB。电脑交换区在文档下的 Qilo Exchange 配对目录。":selected.key==="dispatch"?"各端并行采样，离线项单独标明。报告将保存到电脑文档下的 Qilo Exchange。":selected.key==="inference"?"先将不超过 2 MiB 的 JPG 或 PNG 送到 X3。推理仅在 BPU 空闲时运行。":selected.key==="release"||selected.key==="rollback"?"切换已验证的代码快照，不自动运行。":selected.key==="health"?"自动汇总已启用的终端，离线项将单独标记":selected.key==="autoweek"?"确认后替换原计划，每周自动写入电脑收件箱，可随时关闭":selected.key==="handoff"?"确认后由 X3 生成周报，电脑上线后收件，最多等待 24 小时":selected.key==="code"?"确认后会将所选源码发送至桌面模型，改动只进独立分支":selected.key==="weekly"?"汇总最近 7 天的进展、阻碍、计划、资料和开销":selected.confirm?"请核对任务卡，确认后执行":"在 "+selected.sites.split(" ").map(s=>sites[s]).join("、")+" 执行"}</div>
       </div>}
       {!center.jobs.length&&<div className="tc-empty"><Clock3/>还没有任务</div>}
       {center.jobs.map(j=><article key={j.id} data-state={j.state}>
@@ -138,7 +149,7 @@ export function TaskCenter({phone,page,onTasks,entry}:{entry?:{tab:string};phone
         {j.steps.length>1?j.steps.map((s,i)=><div className="tc-step" key={s.site+i}><b>{j.kind==="dispatch"&&i===j.steps.length-1?"交付":sites[s.site]}</b>{s.text||states[s.state]}</div>):j.result&&<div className="tc-result">{j.result}</div>}
         {j.steps.length>1&&j.result&&["fusion","dispatch"].includes(j.kind)&&<div className="tc-result">{j.result.split("\n")[0]}</div>}
         {j.kind==="code"&&j.state==="done"&&options.some(p=>p.key==="release")&&<button onClick={()=>{setArg(j.id);setKind("release")}}>选择此分支发布</button>}
-        {j.state==="confirm"&&j.kind==="service"&&j.arg.includes("|watch|")&&<div className="tc-note">确认后将持续监测。连续两次失败时自动重启该服务，每 10 分钟最多一次。</div>}
+        {j.state==="confirm"&&j.kind==="service"&&j.arg.includes("|watch|")&&<div className="tc-note">确认后将持续巡检。连续两次失败才尝试恢复，成功后间隔至少 10 分钟。主动停止不会触发恢复。</div>}
         {j.steps[0]?.state==="done"&&["weekly","handoff","lookup","ledger","fusion","dispatch","diagnose","audit"].includes(j.kind)&&<button onClick={async()=>{
           try{
             const text=["fusion","dispatch"].includes(j.kind)?j.result:j.steps[0].text
