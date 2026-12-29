@@ -39,7 +39,7 @@ export function desktop(): DesktopBridge {
   return (globalThis as { desktopApp?: DesktopBridge }).desktopApp ?? {}
 }
 
-export function RuntimeSettingsPanel() {
+export function RuntimeSettingsPanel({custom,onBuiltins}:{custom:{asr:string;tts:string};onBuiltins:(names:{asr:string;tts:string})=>void}) {
   const [speech, setSpeech] = useState<SpeechSettings | null>(null)
   const [backend, setBackend] = useState<Record<string, unknown> | null>(null)
   const [loading, setLoading] = useState(true)
@@ -136,13 +136,18 @@ export function RuntimeSettingsPanel() {
     } finally { setSaving(false) }
   }
   const configurable = streamingTts && Boolean(backend?.localSpeech) && speech
+  const asrName = (streamingAsr ? (backend?.finalAsr ? "X-ASR + SenseVoice" : "本地 · X-ASR") : asrMode === "cloud" ? "云端 · MiMo" : "本地 · SenseVoice")
+  const ttsName = (configurable ? engines[configurable.engine] : streamingTts ? (backend?.localSpeech ? "本地 · MeloTTS" : "云端 · Qwen Audio") : ttsMode === "cloud" ? "云端 · MiMo" : "本地 · VoxCPM")
+  useEffect(()=>{
+    if(backend)onBuiltins({asr:asrName,tts:ttsName})
+  },[backend,asrName,ttsName,onBuiltins])
   if (loading) return <p className="pane-note" role="status">正在读取配置…</p>
-  if (!backend) return <p className="pane-note" role="status">无法读取桌面配置，请在 Jarvis 桌面端打开设置。</p>
+  if (!backend) return desktop().getBackendConfig ? <p className="pane-note" role="status">本机音频设备暂不可用，请重新打开设置。</p> : null
   const rows = [
     ["对话模型", llmModel],
     ["会话管理", bridgeManaged ? "Jarvis · Pi" : "独立运行"],
-    ["语音识别", streamingAsr ? (backend.finalAsr ? "X-ASR + SenseVoice" : "本地 · X-ASR") : asrMode === "cloud" ? "云端 · MiMo" : "本地 · SenseVoice"],
-    ["语音合成", configurable ? engines[configurable.engine] : streamingTts ? (backend.localSpeech ? "本地 · MeloTTS" : "云端 · Qwen Audio") : ttsMode === "cloud" ? "云端 · MiMo" : "本地 · VoxCPM"],
+    ["语音识别", custom.asr || asrName],
+    ["语音合成", custom.tts || ttsName],
     ["唤醒词", String(backend.wakeWordPhrase || "未设置")],
   ]
 
@@ -152,6 +157,7 @@ export function RuntimeSettingsPanel() {
         <h3>声音与打断</h3>
         <div className="option-group">
           {([["engine", "合成引擎", engines], ["style", "语气", styles], ["mode", "对话方式", modes]] as const)
+            .filter(([key]) => !custom.tts || key === "mode")
             .filter(([key]) => key !== "style" || ["cosy","doubao","qwen-live"].includes(configurable.engine))
             .map(([key, label, items]) => (
               <div className="option-row" key={key}>{label}
@@ -177,14 +183,15 @@ export function RuntimeSettingsPanel() {
           {configurable.mode === "auto" ? "插话时先降低音量，确认持续说话后再停止朗读。" :
            configurable.mode === "full" ? "检测到语音即打断，建议戴耳机使用。" : "回复时忽略麦克风输入，仍可手动打断。"}
           {configurable.mode === "auto" && configurable.available.turn && "已安装本地话轮模型，可辅助区分附和和插话。"}
-          {configurable.engine === "moss" && "常规回答使用 MOSS，极短回答使用本地 MeloTTS，音色会有差别。"}
-          {configurable.engine === "pocket" && "蒸馏实验版，仅适合中文。"}
-          {configurable.engine === "cosy" && "本地实验模型，CPU 合成可能需要几十秒。追求低时延建议选 MeloTTS。"}
-          {["doubao","qwen-live"].includes(configurable.engine) && "朗读文字将发送给所选云端服务。"}
+
+          {!custom.tts && configurable.engine === "pocket" && "蒸馏实验版，仅适合中文。"}
+          {!custom.tts && configurable.engine === "cosy" && "本地实验模型，CPU 合成可能需要几十秒。追求低时延建议选 MeloTTS。"}
+          {!custom.tts && ["doubao","qwen-live"].includes(configurable.engine) && "朗读文字将发送给所选云端服务。"}
         </p>
       </>}
       <AudioControls />
-      <h3>当前配置</h3>
+      <details className="pane-details api-status"><summary><AudioLines/>运行配置<ChevronDown/></summary>
+      {!custom.tts && speech?.engine==="moss" && <p className="pane-note">短回复可能切换到 MeloTTS，音色会有差别。</p>}
       <div className="option-group">
         {rows.map(([label, value]) => (
           <div className="option-row" key={label}>{label}<span className="pane-value">{value}</span></div>
@@ -194,9 +201,10 @@ export function RuntimeSettingsPanel() {
         </span></div>
       </div>
       {streaming && <p className="pane-note">
-        语音在本机转写，对话文本与上下文会发送给当前对话模型。
-        {streamingTts && !backend.localSpeech && "朗读文本会通过 OpenRouter 发送给 Qwen。"}
+        {custom.asr?"已设置外部转写接口。":"语音在本机转写。"}对话文本与上下文会发送给当前对话模型。
+        {!custom.tts && streamingTts && !backend.localSpeech && "朗读文本会通过 OpenRouter 发送给 Qwen。"}
       </p>}
+      </details>
       {notice ? (
         <Alert variant={notice.tone === "error" ? "destructive" : "default"}>
           <AlertTitle>{notice.tone === "error" ? "出错了" : "已保存"}</AlertTitle>
@@ -204,7 +212,7 @@ export function RuntimeSettingsPanel() {
         </Alert>
       ) : null}
 
-      <h3>更多设置</h3>
+      {!bridgeManaged && <>
       <details className="pane-details" open={!bridgeManaged}>
         <summary><Cable />独立模型接口<ChevronDown /></summary>
         {bridgeManaged && <p className="pane-note">当前模型由 Jarvis 管理。以下配置只在独立运行时生效。</p>}
@@ -226,8 +234,8 @@ export function RuntimeSettingsPanel() {
             {saving ? "保存中…" : "应用模型配置"}
           </Button>
         </FieldGroup>
-      </details>
-      <details className="pane-details">
+      </details></>}
+      {!!tts && !streamingTts && !custom.tts && <details className="pane-details">
         <summary><AudioLines />本地语音合成<ChevronDown /></summary>
         <p className="pane-note">以下参数只对本地 VoxCPM 生效。</p>
         <FieldGroup className="gap-3">
@@ -239,7 +247,7 @@ export function RuntimeSettingsPanel() {
             保存本地 TTS 参数
           </Button>
         </FieldGroup>
-      </details>
+      </details>}
     </div>
   )
 }

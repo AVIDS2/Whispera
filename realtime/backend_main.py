@@ -37,6 +37,7 @@ from .text_segmenter import StreamingTextSegmenter
 from .turn_capture import TurnCaptureRecorder
 from .tts_types import TTSRequestOptions, TTSRuntimeConfig
 from .smart_turn import PauseDetector
+from .custom_speech import ApiSpeech, configured as api_speech
 from .streaming_voice import LocalSpeech, PendingTranscript, StreamingRecognizer, RouterSpeech
 from .duplex_tts import LOCAL_ENGINES, preferences, speech
 from .turn_judge import create_judge
@@ -233,6 +234,9 @@ def _build_tts_service(config: RealtimeAppConfig) -> tuple["VoxCpmTtsService | N
     if config.tts_mode == "cloud":
         try:
             if os.getenv("JARVIS_VOICE_PROFILE") == "streaming":
+                speech_api = api_speech("tts")
+                if speech_api:
+                    return speech_api, None
                 if os.getenv("JARVIS_STREAMING_TTS", "melo") != "qwen" or os.getenv("JARVIS_ALLOW_CLOUD_TTS") != "1":
                     return LocalSpeech(), None
                 return RouterSpeech(), None
@@ -277,7 +281,7 @@ class RealtimeRuntime:
             )
         )
         if config.asr_mode == "cloud" and os.getenv("JARVIS_VOICE_PROFILE") == "streaming":
-            self.asr = StreamingRecognizer()
+            self.asr = api_speech("asr") or StreamingRecognizer()
         elif config.asr_mode == "cloud":
             self.asr = MimoAsrService(
                 MimoAsrRuntimeConfig(
@@ -725,7 +729,7 @@ def create_app(config: RealtimeAppConfig | None = None):
         def ensure_judge():
             # A text-only connection cannot supply a time-aligned playback
             # reference. Reserve the CPU controller for a playback client.
-            if (isinstance(runtime.tts, LocalSpeech) and runtime.judge_owner is None
+            if (isinstance(runtime.tts, (LocalSpeech, ApiSpeech)) and runtime.judge_owner is None
                     and overlap.mode == "auto" and overlap.judge is None):
                 overlap.judge = create_judge()
                 if overlap.judge is not None:
@@ -852,7 +856,7 @@ def create_app(config: RealtimeAppConfig | None = None):
             request_id = str(request_id or f"req-{uuid.uuid4().hex[:8]}").strip()[:128]
             if not request_id:
                 request_id = f"req-{uuid.uuid4().hex[:8]}"
-            segmenter = StreamingTextSegmenter(early_clause=isinstance(runtime.tts, (LocalSpeech, RouterSpeech)))
+            segmenter = StreamingTextSegmenter(early_clause=isinstance(runtime.tts, (LocalSpeech, RouterSpeech, ApiSpeech)))
             tts_queue: asyncio.Queue[str | None] = asyncio.Queue()
             engine, style, overlap.mode = preferences()
             if not isinstance(runtime.tts, LocalSpeech):

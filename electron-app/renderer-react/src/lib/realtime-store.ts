@@ -555,6 +555,7 @@ class RealtimeStore {
     const idle=this.state.micReady?"listening":"idle"
     switch(event.type){
       case "connecting": this.update({mobileLabel:"正在连接",phoneVoice:event.voice,connection:"connecting"});break
+      case "speech.result": window.dispatchEvent(new CustomEvent("speech.result",{detail:event}));break;
       case "model.result": window.dispatchEvent(new CustomEvent("model.result",{detail:event}));break
       case "drive.reply":window.dispatchEvent(new CustomEvent("drive.reply",{detail:event}));break
       case "state":{

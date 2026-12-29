@@ -14,7 +14,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { JarvisLogo } from "@/components/ui/jarvis-logo"
 import { CharacterSettingsPanel, type CharacterAction, type CharacterSettings } from "@/components/character/character-settings"
 import { ModelPanel } from "@/components/settings/model-panel"
-import { RuntimeSettingsPanel, desktop, engines, modes, type SpeechSettings } from "@/components/settings/runtime-settings"
+import { desktop, engines, modes, type SpeechSettings } from "@/components/settings/runtime-settings"
 import { VolumeControl } from "@/components/settings/audio-controls"
 import { SessionPanel } from "@/components/settings/session-panel"
 import { ChatBubble } from "@/components/chat/chat-bubble"
@@ -379,7 +379,7 @@ export function CompanionView({ runtime, characterSettings, theme, onThemeChange
           <TabsContent value="character" className="pane-page">
             <CharacterSettingsPanel settings={characterSettings} onSettingsChange={onUpdateCharacterSettings} onAction={onTriggerCharacterAction}/>
           </TabsContent>
-          <TabsContent value="runtime" className="pane-page"><ModelPanel/>{!mobile&&<RuntimeSettingsPanel/>}</TabsContent>
+          <TabsContent value="runtime" className="pane-page"><ModelPanel/></TabsContent>
           <TabsContent value="sessions" className="pane-page"><SessionPanel/></TabsContent>
         </Tabs>
       </SheetContent>

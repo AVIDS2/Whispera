@@ -1846,8 +1846,25 @@ app.whenReady().then(() => {
   ipcMain.handle("jarvis:models", (event, input) => {
     if (event.sender !== mainWindow?.webContents || event.senderFrame !== event.sender.mainFrame ||
         JARVIS_WEB_URL || !event.sender.getURL().startsWith("file:") ||
-        !["models","test","apply","remove"].includes(input?.type)) return {ok:false};
+        !["models","test","apply","remove","speechApi"].includes(input?.type)) return {ok:false};
     const dir = path.resolve(REPO_ROOT,"../jarvis");
+    if(input.type==="speechApi"){
+      if(!["asr","tts"].includes(input.kind))return {ok:false};
+      // Opening settings with built-in speech should not start two Python processes.
+      if(input.op==="read"&&!fs.existsSync(path.join(dir,"runtime/models",input.kind+".profile"))){
+        return {ok:true,data:{}};
+      }
+      const python=path.join(dir,"runtime/pipecat-env/Scripts/python.exe");
+      return new Promise(resolve=>{
+        const proc=execFile(python,["-B","-X","utf8",path.join(REPO_ROOT,"realtime/custom_speech.py")],
+          {cwd:dir,timeout:35000,windowsHide:true},(error,stdout)=>{
+            if(!error)try{return resolve(JSON.parse(stdout))}catch{}
+            resolve({ok:false});
+          });
+        proc.stdin.on("error",()=>{});
+        proc.stdin.end(JSON.stringify(input));
+      });
+    }
     const script = path.join(dir,"agent-bridge/model-hub.mjs");
     const options = fs.existsSync(path.join(dir,".env")) ? ["--env-file=.env"] : [];
     return new Promise(resolve => {
