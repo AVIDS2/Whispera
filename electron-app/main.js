@@ -1386,7 +1386,7 @@ async function setRealtimeSleeping(sleeping) {
 
 async function requestJarvisBridge(route, options = {}) {
   if (!JARVIS_BRIDGE_URL) {
-    throw new Error("Jarvis bridge is not configured");
+    throw new Error("尚未配置栖络服务");
   }
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 15_000);
@@ -1444,10 +1444,10 @@ function createTray() {
     return;
   }
   tray = new Tray(WINDOW_ICON_PATH);
-  tray.setToolTip("Jarvis");
+  tray.setToolTip("栖络 Qilo");
   tray.setContextMenu(
     Menu.buildFromTemplate([
-      { label: "显示贾维斯", click: showMainWindow },
+      { label: "显示栖络", click: showMainWindow },
       { type: "separator" },
       {
         label: "退出",
@@ -1686,7 +1686,7 @@ app.whenReady().then(() => {
       asrMode: String(process.env.MINIMIND_ASR_MODE || "local").toLowerCase(),
       ttsMode: String(process.env.MINIMIND_TTS_MODE || "local").toLowerCase(),
       wakeWordPhrase: process.env.MINIMIND_WAKE_WORD_PHRASE || "小爱同学",
-      assistantName: process.env.JARVIS_ASSISTANT_NAME || "实时语音助手"
+      assistantName: process.env.JARVIS_ASSISTANT_NAME || "栖络"
     };
   });
   ipcMain.handle("assets:get-resource-status", () => getResourceStatus());
@@ -1831,6 +1831,9 @@ app.whenReady().then(() => {
 
   createWindow();
   createTray();
+  if (!JARVIS_WEB_URL && process.env.JARVIS_PREWARM === "1") {
+    void startVoiceServices().catch(() => sendServiceEvent("start.error", {service:"realtime"}));
+  }
   const personal = JARVIS_WEB_URL ? null : require("./personal.cjs").createPersonal(
     path.resolve(REPO_ROOT,"../jarvis"),()=>mainWindow)
 
@@ -1924,6 +1927,17 @@ app.whenReady().then(() => {
       proc.stdin.on("error",()=>{});
       proc.stdin.end(JSON.stringify(input));
     });
+  });
+  ipcMain.handle("jarvis:computer-load", event => {
+    if (event.sender !== mainWindow?.webContents || event.senderFrame !== event.sender.mainFrame ||
+        JARVIS_WEB_URL || !event.sender.getURL().startsWith("file:")) return null;
+    const os = require("node:os");
+    let total=0, idle=0;
+    for (const {times} of os.cpus()) {
+      total+=times.user+times.nice+times.sys+times.idle+times.irq;
+      idle+=times.idle;
+    }
+    return {total,idle,memory:os.totalmem(),free:os.freemem(),uptime:os.uptime()};
   });
   ipcMain.handle("jarvis:mesh-status", async (event) => {
     if (event.sender !== mainWindow?.webContents || JARVIS_WEB_URL ||

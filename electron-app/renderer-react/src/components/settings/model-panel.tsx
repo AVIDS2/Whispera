@@ -35,7 +35,7 @@ async function request(m:Request):Promise<Result>{
   })
 }
 
-export function ModelPanel(){
+export function ModelPanel({devices}:{devices:()=>void}){
   const {phone,phoneVoice}=useRealtimeStore()
   const enabled=!mobile||!!(phone?.cloud&&phoneVoice)
   const [profile,setProfile]=useState<Profile>()
@@ -80,7 +80,11 @@ export function ModelPanel(){
     reset();expand(false);enter("")
     if(profile){select(profile.provider);setModel(profile.model);setBase(profile.providers.find(p=>p.id==="custom")?.baseUrl||"")}
   }
-  if(!enabled)return <div className="model-hub"><h3>{title}</h3><p>请在设备中心勾选随身模式和语音权限，完成配对后即可选择模型。</p></div>
+  if(!enabled)return <div className="model-hub">
+    <h3>模型与语音</h3>
+    <p className="pane-note">{phone?.lan?"当前使用电脑的模型和语音。切换随身模式后，可在手机上单独设置。":phone?.portable&&!phoneVoice?"此设备未获得对话权限。请用电脑生成允许对话的随身码后重新配对。":"连接随身服务后可在手机上独立选择模型和语音。"}</p>
+    <button className="device-entry" onClick={devices}>设备管理与扫码配对<ChevronRight/></button>
+  </div>
 
   const providers=profile?.providers||[]
   const options=picker==="model"?provider?.models||[]:[
@@ -140,6 +144,7 @@ export function ModelPanel(){
       <SpeechRow kind="tts" builtin={builtins.tts} change={change}/>
     </>}
     </div>
+    {mobile&&<button className="device-entry" onClick={devices}>设备管理<ChevronRight/></button>}
     {mobile&&<p className="pane-note">{phone?.pcSpeech?"当前使用电脑的语音设置":"手机语音 · 支持连续对话和打断"}</p>}
     {!mobile&&<RuntimeSettingsPanel custom={speech} onBuiltins={setBuiltins}/>}
   </section>

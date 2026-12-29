@@ -16,8 +16,9 @@ const sites:Record<string,string>={vps:"VPS",pc:"电脑",phone:"手机",x3:"X3",
 const badges:Record<string,string>={health:"多端体检",inbox:"收件箱",focus:"专注计时",briefing:"今日简报"}
 const names:Record<string,string>={read:"读取文件",write:"写入文件",ls:"浏览目录",find:"查找文件",grep:"搜索内容",edit:"编辑文件",bash:"命令行",powershell:"PowerShell",terminal_task:"随身任务中心",mesh_agent:"跨端协调",screen_action:"屏幕操作",screen_snapshot:"屏幕截图",screen_state:"窗口状态",desktop_tools:"桌面操作",environment_memory:"环境记忆",delegate_task:"委派任务",cancel_task:"取消委派",retry_task:"重试委派",cleanup_task_history:"清理委派历史",show_assistant_expression:"伙伴表情",set_tts_voice:"语音音色",set_assistant_standby:"待机控制",netease_music:"网易云音乐",youtube_media:"视频播放"}
 
-export function TaskCenter({phone,page,onTasks}:{phone?:Center;page?:"任务"|"插件"|"工作台";onTasks?:()=>void}){
-  const [tab,setTab]=useState("任务")
+export function TaskCenter({phone,page,onTasks,entry}:{entry?:{tab:string};phone?:Center;page?:"任务"|"插件"|"工作台";onTasks?:()=>void}){
+  const [tab,setTab]=useState(entry?.tab??"任务")
+  useEffect(()=>{if(entry){setTab(entry.tab);setQuery("");setError("")}},[entry])
   useEffect(()=>{
     const visit=(e:Event)=>setTab((e as CustomEvent<string>).detail)
     window.addEventListener("jarvis-visit",visit)

@@ -123,3 +123,76 @@
   }
   .companion-shell :is(.chat-empty,.quick-tray,.task-center,.phone-page) button:enabled:active,.session-options button:enabled:active {transform:scale(.96)}
 }
+
+.shell-header .pair-desktop,.handset .shell-header .mesh-indicator {
+  padding:8px 12px;background:var(--panel-soft);color:var(--tone);gap:7px;font-size:13px;
+  font-weight:550;border-radius:24px;white-space:nowrap;border:none;
+}
+.shell-header .pair-desktop svg,.handset .shell-header .mesh-indicator svg:first-child {width:16px;height:16px}
+.model-hub .device-entry,.phone-page .pair-status {display:flex;align-items:center;justify-content:space-between;width:100%}
+.model-hub .device-entry {padding:15px 16px;margin:15px 0;background:var(--panel-soft);color:var(--tone);border-radius:19px}
+.device-entry svg {width:17px;height:17px}
+.phone-page .pair-status {font-weight:550;font-size:16px;margin:14px 3px;width:auto}
+.pair-status span,.setup-phone small {font-size:12px;color:var(--muted)}
+.setup-phone h2 {font-size:21px;font-weight:550;margin:6px 0 2px}
+.setup-phone p {font-size:14px;line-height:1.65}
+.setup-phone .pair-guides {display:grid;grid-template-columns:1fr 1fr;gap:5px;margin:5px 0}
+.handset .pair-guides button {gap:6px;margin:0;border-radius:14px}
+.handset .pair-guides button[aria-pressed=true] {background:var(--panel-soft);color:var(--tone)}
+.handset .pair-guides svg {width:17px;height:17px}
+.companion-shell.handset .setup-phone button.phone-primary {border-radius:25px;background:var(--tone);color:var(--on-tone);font-size:15px;padding:13px}
+.setup-phone small {display:block;text-align:center;margin:4px 0 6px}
+.handset .setup-phone summary {cursor:pointer;color:var(--tone)}
+.handset .setup-phone input {user-select:text}
+.handset[data-panel=devices]:has(.setup-phone) .island-content {max-height:calc(100dvh - 143px)}
+@media(max-width:365px){.handset .shell-header {gap:5px;padding-inline:10px}.handset .shell-brand strong{display:none}}
+
+.companion-shell .shell-tools .workspace-toggle {width:auto;padding:0 13px;gap:7px;border-radius:24px;background:var(--well);font-size:13px}
+.shell-tools button.workspace-toggle[aria-pressed=true] {background:var(--panel-soft);color:var(--tone)}
+.workspace-rail {
+  position:absolute;top:49%;transform:translateY(-50%);width:clamp(192px,17vw,246px);
+  display:grid;gap:12px;z-index:1;max-height:calc(100dvh - 180px);overflow:auto;
+  font-size:14px;scrollbar-width:thin;scrollbar-color:var(--line) transparent;
+}
+.ws-left {left:clamp(22px,3vw,80px)}
+.ws-right {right:clamp(22px,3vw,80px)}
+.workspace-rail section {
+  border-radius:26px;padding:18px 20px;background:color-mix(in srgb,var(--panel-card) 75%,transparent);
+  box-shadow:inset 0 0 0 1px var(--line)
+}
+.workspace-rail h2 {font-weight:550;color:var(--tone);margin-bottom:10px;font-size:13px}
+.workspace-rail :is(.ws-meter,.ws-nodes)>div,.companion-shell .ws-links button {
+  display:flex;align-items:center;gap:10px;min-height:34px;
+}
+.workspace-rail svg:not(.ws-trend) {width:17px;height:17px;flex:none;color:var(--tone)}
+.workspace-rail small {font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums}
+.workspace-rail :is(b,div>small,button>svg:last-child) {margin-left:auto}
+.workspace-rail [data-active=true] {color:var(--mint)}
+.workspace-rail b {font-size:14px;font-weight:600;font-variant-numeric:tabular-nums}
+.ws-trend {display:block;width:100%;height:40px;margin-bottom:12px;color:var(--tone)}
+.ws-meter progress {appearance:none;display:block;width:100%;height:6px;margin:5px 0;border:none}
+.ws-meter progress::-webkit-progress-bar {background:var(--track);border-radius:6px}
+.ws-meter progress::-webkit-progress-value {background:var(--mint);border-radius:6px}
+.ws-time time {font-size:clamp(30px,3.3vw,46px);letter-spacing:-.04em;line-height:1.25;font-weight:500;font-variant-numeric:tabular-nums;display:block}
+.ws-time {background:linear-gradient(125deg,var(--panel-soft),var(--panel-card))!important}
+.companion-shell .ws-links button {width:calc(100% + 20px);margin-inline:-10px;padding-inline:10px;justify-content:flex-start;height:42px;border-radius:14px}
+.ws-links button:nth-child(3n) svg:first-child {color:var(--mint)}
+.ws-links button:nth-child(3n + 1) svg:first-child {color:var(--lilac)}
+.ws-links button svg:last-child {color:var(--muted);width:15px}
+.ws-links button:is(:hover,:focus-visible) {background:var(--panel-soft)}
+.session-search {width:100%;padding:12px 16px;background:var(--panel-card);border-radius:24px;margin-bottom:10px;user-select:text}
+@media(max-width:1040px){
+  .companion-shell:not([data-panel=closed]) .workspace-rail {display:none}
+}
+@media(max-width:840px){
+  .ws-left,.shell-header .mesh-notice {display:none}
+  .ws-right {background:var(--glass);border-radius:28px;z-index:5}
+  .companion-shell .shell-brand strong,.shell-header .pair-desktop {display:none}
+}
+@media(prefers-reduced-motion:no-preference) {
+  .workspace-rail section {animation:api-return .3s var(--curve)}
+}
+
+.handset .setup-phone details[open] {padding-bottom:25px}
+.handset .setup-phone details[open] input {scroll-margin-bottom:80px}
+.handset .setup-phone details .phone-primary {margin-top:8px}

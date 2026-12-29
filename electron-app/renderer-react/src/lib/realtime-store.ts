@@ -13,6 +13,7 @@ export type ConversationMessage = {
   role: MessageRole
   text: string
   createdAt: number
+  revisions?: {question:string;answer:string}[]
   tool?: { name: string; status: string }
   streaming?: boolean
   error?: boolean
@@ -109,6 +110,7 @@ type DesktopApp = {
   onActivity?: (callback:(jobs:import("@/components/companion/task-center").Center["jobs"])=>void)=>()=>void
   onNotice?: (callback:(data:{body:string;id:string})=>void)=>()=>void
   kernel?: (request:Record<string,unknown>) => Promise<import("@/components/companion/task-center").Reply|null>
+  computerLoad?: () => Promise<{total:number;idle:number;memory:number;free:number;uptime:number}|null>
   meshStatus?: () => Promise<MeshInfo | null>
   phoneOpen?: () => Promise<void>
   meshOpen?: () => Promise<void>
@@ -265,6 +267,7 @@ class RealtimeStore {
   private ducked = false
   private playbackNextTime = 0
   private playbackSources = new Set<AudioBufferSourceNode>()
+  private playbackWatch: ReturnType<typeof setTimeout> | null = null
   private playbackGap: ReturnType<typeof setTimeout> | null = null
   private currentUserId: string | null = null
   private currentAssistantId: string | null = null
@@ -405,6 +408,14 @@ class RealtimeStore {
     return true
   }
 
+  private finishInterrupt(){
+    if(!this.interruptPending)return
+    this.settleAssistant({text:this.assistantText(this.currentAssistantId)||"本轮已中断。",error:false})
+    this.interruptPending=false
+    this.interruptPendingRequestId=null
+    this.update({interrupting:false,phase:this.state.sleeping?"sleeping":"listening",visualState:"idle"})
+  }
+
   private handleResponseTimeout() {
     this.responseTimer = null
     if (!this.responseActive) return
@@ -423,6 +434,7 @@ class RealtimeStore {
       })
       return
     }
+    this.stopPlayback()
     const error = normalizeRealtimeError({ type: "assistant.error", code: "timeout" })
     this.settleAssistant({ requestId, text: error.message, error: true })
     this.update({
@@ -555,6 +567,7 @@ class RealtimeStore {
     const idle=this.state.micReady?"listening":"idle"
     switch(event.type){
       case "connecting": this.update({mobileLabel:"正在连接",phoneVoice:event.voice,connection:"connecting"});break
+      case "pair.retry": this.update({mobileLabel:"配对未完成",connection:"offline",serviceReady:false});break
       case "speech.result": window.dispatchEvent(new CustomEvent("speech.result",{detail:event}));break;
       case "model.result": window.dispatchEvent(new CustomEvent("model.result",{detail:event}));break
       case "drive.reply":window.dispatchEvent(new CustomEvent("drive.reply",{detail:event}));break
@@ -1030,19 +1043,32 @@ class RealtimeStore {
         break
       case "assistant.delta":
         if (!this.acceptsAssistantEvent(message)) break
+        this.startResponseTimer()
         if (!this.currentAssistantId) this.currentAssistantId = this.appendMessage("assistant", "", { streaming: true })
         this.updateMessage(this.currentAssistantId, { text: `${this.state.messages.find((item) => item.id === this.currentAssistantId)?.text || ""}${String(message.text || "")}` })
         break
       case "text":
         if (!this.acceptsAssistantEvent(message)) break
+        this.startResponseTimer()
         if (!this.currentAssistantId) this.currentAssistantId = this.appendMessage("assistant", "", { streaming: true })
         this.updateMessage(this.currentAssistantId, { text: `${this.state.messages.find((item) => item.id === this.currentAssistantId)?.text || ""}${String(message.content || "")}` })
+        break
+      case "interrupt.ack":
+        if (this.interruptPending && (!this.interruptPendingRequestId ||
+            message.request_id === this.interruptPendingRequestId ||
+            message.interrupted_request_id === this.interruptPendingRequestId)) this.finishInterrupt()
+        break
+      case "assistant.text.completed":
+        if (this.acceptsAssistantEvent(message) && this.currentAssistantId) {
+          this.updateMessage(this.currentAssistantId,{streaming:false})
+        }
         break
       case "assistant.audio.start":
         // The engine can still be loading. Signal playback at the first PCM.
         break
       case "assistant.audio.chunk":
         if (!this.acceptsAssistantEvent(message)) break
+        if(this.responseActive)this.startResponseTimer()
         void this.playChunk(String(message.data || ""), Number(message.sample_rate || 44_100), assistantRequestId(message) || "")
         break
       case "assistant.audio.completed":
@@ -1054,7 +1080,7 @@ class RealtimeStore {
         if (!this.acceptsAssistantEvent(message)) break
         if (message.interrupted) {
           this.stopPlayback()
-          this.settleAssistant({ requestId: assistantRequestId(message), text: "本轮已中断。", error: false })
+          this.settleAssistant({ requestId: assistantRequestId(message), text: this.assistantText(this.currentAssistantId)||"本轮已中断。", error: false })
           this.interruptPending = false
           this.interruptPendingRequestId = null
           this.update({ phase: "listening", visualState: "idle", interrupting: false, error: "", errorCode: null, errorRecoverable: false })
@@ -1101,7 +1127,7 @@ class RealtimeStore {
           if (!this.acceptsAssistantEvent(message)) break
           if (this.interruptPending) {
             this.stopPlayback()
-            this.settleAssistant({ requestId: assistantRequestId(message), text: "本轮已中断。", error: false })
+            this.settleAssistant({ requestId: assistantRequestId(message), text: this.assistantText(this.currentAssistantId)||"本轮已中断。", error: false })
             this.interruptPending = false
             this.interruptPendingRequestId = null
             this.update({ phase: "listening", visualState: "idle", interrupting: false, error: "", errorCode: null, errorRecoverable: false })
@@ -1127,7 +1153,7 @@ class RealtimeStore {
           if (!this.acceptsAssistantEvent(message)) break
           if (this.interruptPending) {
             this.stopPlayback()
-            this.settleAssistant({ requestId: assistantRequestId(message), text: "本轮已中断。", error: false })
+            this.settleAssistant({ requestId: assistantRequestId(message), text: this.assistantText(this.currentAssistantId)||"本轮已中断。", error: false })
             this.interruptPending = false
             this.interruptPendingRequestId = null
             this.update({ phase: "listening", visualState: "idle", interrupting: false, error: "", errorCode: null, errorRecoverable: false })
@@ -1169,8 +1195,12 @@ class RealtimeStore {
       case "error":
         {
           if (isBusyRealtimeError(message)) {
-            // A busy response is a lifecycle race, not a model failure. Keep
-            // the active turn state intact and let its terminal event settle it.
+            if(message.request_id && message.request_id===this.activeAssistantRequestId && !this.currentAssistantId){
+              const text="上一轮仍在结束，请稍后重试。"
+              this.settleAssistant({text,error:true})
+              this.update({phase:"listening",visualState:"idle",error:text})
+              break
+            }
             this.update({ error: "", errorCode: null, errorRecoverable: false })
             break
           }
@@ -1192,10 +1222,23 @@ class RealtimeStore {
     }
   }
 
-  sendText(text: string) {
+  // Keep the earlier answer accessible. Resending cannot undo a completed tool call.
+  private addQuestion(text:string,editId?:string){
+    const list=this.state.messages
+    const index=editId?list.findIndex(m=>m.id===editId&&m.role==="user"):-1
+    const prior=list[index],reply=list[index+1]
+    if(prior&&!prior.streaming&&index===list.length-2&&reply.role==="assistant"&&!reply.streaming&&!reply.tool){
+      const revisions=[...(prior.revisions||[]),{question:prior.text,answer:reply.text}]
+      this.update({messages:[...list.slice(0,index),{...prior,text,createdAt:Date.now(),revisions}]})
+      return prior.id
+    }
+    return this.appendMessage("user",text)
+  }
+
+  sendText(text: string,editId?:string) {
     if(mobile){
       if(!this.state.phoneVoice||!this.state.serviceReady||!text.trim()||text.length>1200)return false
-      this.appendMessage("user",text)
+      this.addQuestion(text,editId)
       this.update({phase:"thinking",error:""})
       phoneSend("text",{text})
       return true
@@ -1210,7 +1253,7 @@ class RealtimeStore {
     if (!normalized || responseBusy || !this.ws || this.ws.readyState !== WebSocket.OPEN) return false
     this.speechEndAt = null
     const requestId = makeRequestId()
-    this.currentUserId = this.appendMessage("user", normalized)
+    this.currentUserId = this.addQuestion(normalized,editId)
     this.currentAssistantId = null
     this.activeAssistantRequestId = requestId
     this.update({ phase: "thinking", visualState: "sending", error: "", errorCode: null, errorRecoverable: false, lastUserText: normalized })
@@ -1234,12 +1277,13 @@ class RealtimeStore {
       this.update({phase:this.state.micReady?"listening":"idle"})
       return
     }
-    if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return false
-    const requestId = this.activeAssistantRequestId
     this.stopPlayback()
+    const requestId = this.activeAssistantRequestId
     if (requestId || this.responseActive) {
       this.interruptPending = true
       this.interruptPendingRequestId = requestId
+      this.clearResponseTimer()
+      this.responseTimer = setTimeout(()=>this.finishInterrupt(), 1200)
       if (this.currentAssistantId) {
         this.updateMessage(this.currentAssistantId, {
           text: this.assistantText(this.currentAssistantId) || "本轮已中断。",
@@ -1306,11 +1350,13 @@ class RealtimeStore {
     this.playbackSources.add(source)
     source.onended = () => {
       if (!this.playbackSources.delete(source) || this.playbackSources.size) return
+      if(this.playbackWatch!==null)clearTimeout(this.playbackWatch)
+      this.playbackWatch=null
       const finish = () => {
         this.playbackGap = null
         if (this.playbackSources.size || epoch !== this.playbackEpoch) return
         this.reportPlayback(false)
-        if (this.state.phase === "speaking") this.update({ phase: "listening", visualState: "idle" })
+        this.endPlayout()
       }
       // One late packet should not reset the turn detector and flash the island.
       if (this.currentAssistantId) this.playbackGap = setTimeout(finish, 115)
@@ -1326,6 +1372,25 @@ class RealtimeStore {
         estimated_playback_ms: Math.round(performance.now() - speechEnd + delay * 1000) }))
     }
     this.playbackNextTime = startAt + buffer.duration
+    // Suspended windows can miss an AudioBufferSourceNode's ended notification.
+    if(this.playbackWatch!==null)clearTimeout(this.playbackWatch)
+    const checkEnd=()=>{
+      if(epoch!==this.playbackEpoch||!this.playbackSources.size||!this.playbackContext)return
+      const left=this.playbackNextTime-this.playbackContext.currentTime
+      if(left>0 && this.playbackContext.state==="running"){
+        this.playbackWatch=setTimeout(checkEnd,left*1000+100)
+        return
+      }
+      this.stopPlayback()
+      this.endPlayout()
+    }
+    this.playbackWatch=setTimeout(checkEnd,Math.max(0,this.playbackNextTime-this.playbackContext.currentTime)*1000+250)
+  }
+
+  private endPlayout() {
+    if (this.state.phase !== "speaking") return
+    // A pause between TTS phrases must leave Stop usable until the server settles.
+    this.update(this.responseActive ? {phase:"thinking", visualState:"thinking"} : {phase:"listening", visualState:"idle"})
   }
 
   private duckPlayback(active: boolean) {
@@ -1346,6 +1411,8 @@ class RealtimeStore {
 
   private stopPlayback() {
     this.playbackEpoch++
+    if(this.playbackWatch!==null)clearTimeout(this.playbackWatch)
+    this.playbackWatch=null
     if (this.playbackSources.size || this.playbackGap !== null) this.reportPlayback(false)
     if (this.playbackGap !== null) clearTimeout(this.playbackGap)
     this.playbackGap = null

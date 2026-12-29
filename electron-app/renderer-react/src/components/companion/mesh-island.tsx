@@ -36,7 +36,7 @@ export function useMesh(open: boolean, onControl: (kind: "resume" | "stop") => v
   return info
 }
 
-export function MeshPanel({ info }: { info: MeshInfo | null }) {
+export function MeshPanel({ info,entry }: { entry?:{tab:string}; info: MeshInfo | null }) {
   const [error, setError] = useState("")
   const online = info && !info.offline
   return <div className="mesh-panel">
@@ -46,17 +46,17 @@ export function MeshPanel({ info }: { info: MeshInfo | null }) {
         <Icon/><strong>{label}</strong><span><i/>{active ? "在线" : "离线"}</span>
       </div>
     })}</div>
-    <TaskCenter/>
+    <TaskCenter entry={entry}/>
     {online ? <>
       <p>手机{info.verified ? "已核验" : "未核验"} · 规划器{info.planner ? "在线" : "离线"} · {info.version}</p>
       {info.environment && <p>X3 {info.environment.soc_c ?? "—"} °C · 可用 {info.environment.free_mb ?? "—"} MiB · C3 {info.environment.c3 ? "在线" : "离线"}</p>}
       {info.goal && <p>{info.goal} · {info.phase}
         {!!info.count && <progress aria-label="已核验文件" max={info.count} value={info.checked ?? 0}/>}</p>}
-    </> : <p>同一 Wi-Fi 下可以直接连接手机，无需开发板。</p>}
+    </> : <p>点击「连接手机」，生成随身码或同一 Wi-Fi 直连码。</p>}
     {window.desktopApp?.phoneOpen && <button className="island-link" onClick={() => {
       setError("")
       void window.desktopApp?.phoneOpen?.().catch(() => setError("网关未就绪，请稍后再试。若仍失败，请检查安装和本机 19446 端口。"))
-    }}>设备中心 · 扫码配对手机 <Smartphone/></button>}
+    }}>连接手机与设备管理 <Smartphone/></button>}
     {window.desktopApp?.meshOpen && <button className="island-link" onClick={() => {
       setError("")
       void window.desktopApp?.meshOpen?.().catch(() => setError("控制台未能打开，请检查跨端服务。"))

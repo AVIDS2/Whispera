@@ -65,6 +65,7 @@ contextBridge.exposeInMainWorld("desktopApp", {
     return ()=>ipcRenderer.removeListener("jarvis:notice",notify)
   },
   kernel: (request) => ipcRenderer.invoke("jarvis:kernel", request),
+  computerLoad: () => ipcRenderer.invoke("jarvis:computer-load"),
   meshStatus: () => ipcRenderer.invoke("jarvis:mesh-status"),
   phoneOpen: () => ipcRenderer.invoke("jarvis:phone-open"),
   meshOpen: () => ipcRenderer.invoke("jarvis:mesh-open"),

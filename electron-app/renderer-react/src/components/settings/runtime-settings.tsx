@@ -145,7 +145,7 @@ export function RuntimeSettingsPanel({custom,onBuiltins}:{custom:{asr:string;tts
   if (!backend) return desktop().getBackendConfig ? <p className="pane-note" role="status">本机音频设备暂不可用，请重新打开设置。</p> : null
   const rows = [
     ["对话模型", llmModel],
-    ["会话管理", bridgeManaged ? "Jarvis · Pi" : "独立运行"],
+    ["会话管理", bridgeManaged ? "栖络 · Pi" : "独立运行"],
     ["语音识别", custom.asr || asrName],
     ["语音合成", custom.tts || ttsName],
     ["唤醒词", String(backend.wakeWordPhrase || "未设置")],
@@ -215,7 +215,7 @@ export function RuntimeSettingsPanel({custom,onBuiltins}:{custom:{asr:string;tts
       {!bridgeManaged && <>
       <details className="pane-details" open={!bridgeManaged}>
         <summary><Cable />独立模型接口<ChevronDown /></summary>
-        {bridgeManaged && <p className="pane-note">当前模型由 Jarvis 管理。以下配置只在独立运行时生效。</p>}
+        {bridgeManaged && <p className="pane-note">当前模型由栖络管理。以下配置只在独立运行时生效。</p>}
         <FieldGroup className="gap-3">
           <Field>
             <FieldLabel>接口地址</FieldLabel>

@@ -105,3 +105,60 @@ test("two hands-free turns retain listening without a second microphone click", 
   }
   assert.deepEqual(store.getSnapshot().messages.slice(before).map(m=>m.text),["问题1","答复1","问题2","答复2"])
 })
+
+test("text can finish before speech, stop preserves text and ignores an old acknowledgement", () => {
+  assert.ok(store.sendText("原问题"))
+  const request_id=sent.at(-1).request_id
+  emit("assistant.started",{request_id})
+  emit("assistant.delta",{request_id,text:"先前的答复"})
+  emit("assistant.text.completed",{request_id})
+  assert.equal(store.getSnapshot().messages.at(-1).streaming,false)
+  store.interrupt()
+  emit("interrupt.ack",{request_id:"old"})
+  assert.equal(store.getSnapshot().interrupting,true)
+  emit("interrupt.ack",{request_id})
+  assert.equal(store.getSnapshot().interrupting,false)
+  emit("assistant.completed",{request_id,text:"late"})
+  assert.equal(store.getSnapshot().messages.at(-1).text,"先前的答复")
+})
+
+test("editing the last question keeps the original exchange and does not delete older messages", () => {
+  const initial=store.getSnapshot().messages
+  const id=initial.at(-2).id
+  assert.ok(store.sendText("改后的问题",id))
+  const request_id=sent.at(-1).request_id
+  emit("assistant.started",{request_id})
+  emit("assistant.completed",{request_id,text:"新答案"})
+  const after=store.getSnapshot().messages
+  assert.equal(after.length,initial.length)
+  assert.deepEqual(after.at(-2).revisions,[{question:"原问题",answer:"先前的答复"}])
+  assert.ok(store.sendText("补充问题",initial[0].id))
+  emit("assistant.completed",{request_id:sent.at(-1).request_id,text:"补充答复"})
+  assert.equal(store.getSnapshot().messages.length,initial.length+2)
+})
+
+test("missing audio end callback is released by the playback clock", async () => {
+  assert.ok(store.sendText("音频"))
+  const request_id=sent.at(-1).request_id
+  emit("assistant.started",{request_id})
+  store.playbackContext.state="running"
+  await store.playChunk("AAAAAA==",24000,request_id)
+  emit("assistant.completed",{request_id,text:"播完了"})
+  assert.equal(store.getSnapshot().phase,"speaking")
+  store.playbackContext.currentTime=5
+  await new Promise(resolve=>setTimeout(resolve,480))
+  assert.equal(store.getSnapshot().phase,"listening")
+  assert.equal(store.playbackSources.size,0)
+})
+
+test("stop recovers if the server never acknowledges", async () => {
+  assert.ok(store.sendText("中断"))
+  const request_id=sent.at(-1).request_id
+  store.interrupt()
+  await new Promise(resolve=>setTimeout(resolve,1300))
+  assert.equal(store.getSnapshot().interrupting,false)
+  assert.ok(store.sendText("下一轮"))
+  emit("assistant.delta",{request_id,text:"过期"})
+  emit("assistant.completed",{request_id:sent.at(-1).request_id,text:"已恢复"})
+  assert.equal(store.getSnapshot().messages.at(-1).text,"已恢复")
+})

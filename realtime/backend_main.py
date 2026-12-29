@@ -1004,12 +1004,12 @@ def create_app(config: RealtimeAppConfig | None = None):
                                 item = loop.run_in_executor(runtime.tts_executor, _next_stream_item, audio_stream)
                             stopped = asyncio.create_task(interrupt_event.wait())
                             try:
-                                timeout = (90 if engine == "cosy" else 25 if engine in LOCAL_ENGINES else 5) if live and not chunk_index else None
+                                timeout = (90 if engine == "cosy" else 25 if engine in LOCAL_ENGINES else 5) if live and not chunk_index else (90 if engine == "cosy" else 25)
                                 await asyncio.wait((item, stopped), timeout=timeout, return_when=asyncio.FIRST_COMPLETED)
                                 if interrupt_event.is_set():
                                     break
                                 if not item.done():
-                                    raise TimeoutError("Speech first audio timeout")
+                                    raise TimeoutError("Speech chunk timeout")
                                 if live:
                                     audio = item.result()
                                     done = audio is None
@@ -1189,6 +1189,7 @@ def create_app(config: RealtimeAppConfig | None = None):
                     if final_tts_chunk:
                         await tts_queue.put(final_tts_chunk)
                     finish_input()
+                    await send_json({"type": "assistant.text.completed", "request_id": request_id, "turn_id": turn_id})
                     await tts_task
                     await send_json(
                         {
@@ -1327,6 +1328,9 @@ def create_app(config: RealtimeAppConfig | None = None):
                     return
                 queue_phrase(segmenter.flush(), "end")
                 finish_input()
+                # Text rendering can finish independently of synthesis and playout.
+                if not interrupt_event.is_set():
+                    await send_json({"type": "assistant.text.completed", "request_id": request_id, "turn_id": turn_id})
                 await tts_task
                 if interrupt_event.is_set():
                     await send_json(
@@ -1909,8 +1913,11 @@ def create_app(config: RealtimeAppConfig | None = None):
                     if not text:
                         await send_json({"type": "error", "message": "text.input requires a non-empty text field"})
                         continue
+                    if active_task is not None and not active_task.done() and interrupt_event.is_set():
+                        await asyncio.wait((active_task,), timeout=1.0)
                     if active_task is not None and not active_task.done():
-                        await send_json({"type": "error", "message": "assistant request is still running"})
+                        await send_json({"type": "error", "request_id": message.get("request_id"),
+                                         "message": "assistant request is still running"})
                         continue
                     request_options = _build_tts_options(message, session_tts_options)
                     requested_request_id = str(message.get("request_id") or "").strip()[:128] or None

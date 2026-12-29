@@ -12,6 +12,8 @@ export function SessionPanel() {
   const store = realtimeStore
   const [renamingId, setRenamingId] = useState<string | null>(null)
   const [renameText, setRenameText] = useState("")
+  const [filter,setFilter]=useState("")
+  const filtered=runtime.sessions.filter(s=>(s.sessionName||(s.sessionId==="jarvis-default"?"主会话":"新会话")).toLowerCase().includes(filter.trim().toLowerCase()))
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState("")
   const busy = saving || runtime.sessionsLoading || runtime.interrupting ||
@@ -79,13 +81,15 @@ export function SessionPanel() {
       ) : null}
 
       {!!runtime.sessions.length && <h3>全部会话</h3>}
+      {(runtime.sessions.length>1||filter)&&<input className="session-search" aria-label="搜索会话" placeholder="搜索会话名称" type="search" value={filter} onChange={e=>setFilter(e.target.value)}/>}
+      {runtime.sessions.length>0&&!filtered.length&&<p className="pane-note">没有找到匹配的会话。</p>}
       <ItemGroup className="gap-1.5">
         {runtime.sessions.length === 0 ? (
           <p className="pane-note py-6 text-center">
             {runtime.sessionsLoading ? "正在读取会话…" : "发出第一条消息后，会话将显示在这里。"}
           </p>
         ) : (
-          runtime.sessions.map((session) => {
+          filtered.map((session) => {
             const active = session.sessionId === runtime.sessionId
             const isDefault = session.sessionId === "jarvis-default"
             if (renamingId === session.sessionId) return (

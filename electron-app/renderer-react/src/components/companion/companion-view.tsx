@@ -4,7 +4,7 @@ import "./companion-panels.css"
 import "./island.css"
 import { useState, useRef, useEffect } from "react"
 import {
-  CalendarDays, ListChecks, FolderSearch, Mic, MicOff, ArrowUp, ArrowDown, Settings2, MessageCircle, Sparkles,
+  PanelsTopLeft, QrCode, CalendarDays, ListChecks, FolderSearch, Mic, MicOff, ArrowUp, ArrowDown, Settings2, MessageCircle, Sparkles,
   AudioLines, MessagesSquare, Moon, Sun, X, Plus, Network, ChevronUp, ChevronRight,
   Minus, Maximize2, Square, LoaderCircle, History, MousePointer2, Headphones,
 } from "lucide-react"
@@ -22,6 +22,7 @@ import { GrokCharacterHost } from "@/components/character/grok-character-host"
 import { MeshPanel, useMesh } from "./mesh-island"
 import { Illustration } from "@/components/settings/api-controls"
 import "./expressive.css"
+import { Workspace } from "./workspace"
 import { PhonePanel } from "./phone-panel"
 import { mobile, native, realtimeStore, type RuntimeState } from "@/lib/realtime-store"
 
@@ -86,13 +87,17 @@ function Wave({ active, input }: { active: boolean; input:boolean }) {
 }
 
 export function CompanionView({ runtime, characterSettings, theme, onThemeChange, onUpdateCharacterSettings, onTriggerCharacterAction }: CompanionViewProps) {
+  const unpaired=mobile&&runtime.mobileLabel==="连接手机"
   const [panel, setPanel] = useState<Panel | null>(null)
+  const [workspace,setWorkspace]=useState(()=>!mobile&&localStorage.getItem("jarvis.workspace")==="on")
+  const [entry,setEntry]=useState<{tab:string}>()
   const [lastPanel, setLastPanel] = useState<Panel>("quick")
   const [holdMode,setHoldMode]=useState(()=>localStorage.getItem("jarvis.ptt")==="1")
   const [holding,setHolding]=useState(false)
   const [abandon,setAbandon]=useState(false)
   const [mounted,setMounted]=useState(false)
   const pressed=useRef(false)
+  const interruptedAt=useRef(0)
   const timeout=useRef(0)
   const [settings, setSettings] = useState<Page | null>(null)
   const [lastPage, setLastPage] = useState<Page>("character")
@@ -130,6 +135,7 @@ export function CompanionView({ runtime, characterSettings, theme, onThemeChange
   }
   function startHold(){
     if(pressed.current||!push)return
+    interruptedAt.current=interruptible?performance.now():0
     if(interruptible)realtimeStore.interrupt()
     pressed.current=true;setHolding(true);setAbandon(false)
     void realtimeStore.beginHold()
@@ -137,6 +143,8 @@ export function CompanionView({ runtime, characterSettings, theme, onThemeChange
   }
   function finishHold(cancel:boolean){
     if(!pressed.current)return
+    if(interruptedAt.current&&performance.now()-interruptedAt.current<220)cancel=true
+    interruptedAt.current=0
     pressed.current=false;window.clearTimeout(timeout.current)
     setHolding(false);setAbandon(false)
     void realtimeStore.endHold(cancel)
@@ -152,14 +160,15 @@ export function CompanionView({ runtime, characterSettings, theme, onThemeChange
     const id=window.setTimeout(()=>setMounted(false),240)
     return ()=>window.clearTimeout(id)
   },[panel])
-  const primary = holding ? abandon?"松开取消":runtime.micReady?"松开发送":"正在准备" : push&&!busy&&!runtime.phonePreparing?"按住说话":runtime.phonePreparing ? "正在准备语音" : mobile && !isLive ? runtime.mobileLabel??"连接手机" : mobile && !runtime.phoneVoice ? "跨端设备" : runtime.interrupting ? "正在停止" : connecting ? "正在连接" : speaking ? "正在回应" : thinking ? (runtime.phase === "asr" ? "正在识别" : "正在思考") : sleeping ? "唤醒 Jarvis" : listening ? "正在聆听" : "连续对话"
+  const primary = holding ? abandon?"松开取消":runtime.micReady?"松开发送":"正在准备" : push&&!busy&&!runtime.phonePreparing?"按住说话":runtime.phonePreparing ? "正在准备语音" : mobile && !isLive ? unpaired?"扫码配对":runtime.mobileLabel??"设备管理" : mobile && !runtime.phoneVoice ? "跨端设备" : runtime.interrupting ? "正在停止" : connecting ? "正在连接" : speaking ? "正在朗读" : thinking ? (runtime.phase === "asr" ? "正在识别" : "正在思考") : sleeping ? "唤醒栖络" : listening ? "正在聆听" : "连续对话"
   const voiceLabel = push?primary:interruptible ? "停止回应" : listening ? "进入待机" : primary
   const engine = speech ? engines[speech.engine]?.split(" · ")[0] : null
-  const subtitle = push?(interruptible?"按住打断并说话":runtime.phase==="asr"?"已松开 · 正在转写":runtime.phonePreparing||"松开发送 · 滑出取消"):mobile ? !isLive?"打开设备中心":!runtime.phoneVoice?"手机已配对":runtime.phonePreparing?runtime.phonePreparing:interruptible?"开口打断 · 轻点停止":listening?"轻点关闭麦克风":runtime.phone?.portable&&!runtime.phone.pcSpeech?"随身模式 · 连续对话":"轻点开始 · 自动接续" : connecting ? "正在准备语音服务" : interruptible ? "轻点停止" : sleeping ? "轻点唤醒" : [engine, speech && modes[speech.mode]].filter(Boolean).join("  ·  ") || "轻点开始 · 自动接续"
+  const subtitle = push?(interruptible?"轻点停止 · 按住插话":runtime.phase==="asr"?"已松开 · 正在转写":runtime.phonePreparing||"松开发送 · 滑出取消"):mobile ? !isLive?"打开设备中心":!runtime.phoneVoice?"手机已配对":runtime.phonePreparing?runtime.phonePreparing:interruptible?"开口打断 · 轻点停止":listening?"轻点关闭麦克风":runtime.phone?.portable&&!runtime.phone.pcSpeech?"随身模式 · 连续对话":"轻点开始 · 自动接续" : connecting ? "正在准备语音服务" : interruptible ? "轻点停止" : sleeping ? "轻点唤醒" : [engine, speech && modes[speech.mode]].filter(Boolean).join("  ·  ") || "轻点开始 · 自动接续"
   const latestText = runtime.messages.at(-1)?.text
 
   function show(next: Panel | null) {
     if (next) {setMounted(true);setLastPanel(next)}
+    if(next!=="devices")setEntry(undefined)
     setPanel(next)
   }
   function toggle(next: Panel) { show(next === panel ? null : next) }
@@ -168,6 +177,7 @@ export function CompanionView({ runtime, characterSettings, theme, onThemeChange
     setLastPage(page)
     setSettings(page)
   }
+  useEffect(()=>{if(unpaired)show("devices")},[unpaired])
   const mesh = useMesh(panel === "devices", kind => {
     if (kind === "stop" && interruptible) realtimeStore.interrupt()
     if (kind === "resume") show("chat")
@@ -202,7 +212,7 @@ export function CompanionView({ runtime, characterSettings, theme, onThemeChange
       if (event.key.toLowerCase() === "j") { event.preventDefault(); show(panel === "chat" ? null : "chat") }
     }
     const dismiss = (event: PointerEvent) => {
-      if (!settings && panel && !(event.target as Element).closest(".voice-island, .shell-header")) show(null)
+      if (!settings && panel && !(event.target as Element).closest(".voice-island, .shell-header, .workspace-rail")) show(null)
     }
     window.addEventListener("keydown", keyboard)
     window.addEventListener("pointerdown", dismiss)
@@ -230,18 +240,21 @@ export function CompanionView({ runtime, characterSettings, theme, onThemeChange
     setInput("")
     show("chat")
   }, "新建会话失败，请稍后再试。")
-  const send = (again?:string) => {
+  const send = async (again?:string,editId?:string) => {
     const text = (again??input).trim()
-    if (!text || busy || working || connecting) return
-    void act(async () => {
+    if (!text || busy || working || connecting) return false
+    let sent=false
+    await act(async () => {
       if (!isLive) await realtimeStore.connect(false)
       if (sleeping) await realtimeStore.setSleeping(false)
-      if (!realtimeStore.sendText(text)) throw new Error()
+      if (!realtimeStore.sendText(text,editId)) throw new Error()
+      sent=true
       sticky.current = true
       if(!again)setInput(value=>value===input?"":value)
       setAway(false)
       if(!mobile)textBox.current?.focus()
     }, "消息未发送，已保留草稿。")
+    return sent
   }
   function changeMode(mode: string) {
     if (!speech || speech.mode === mode) return
@@ -254,12 +267,20 @@ export function CompanionView({ runtime, characterSettings, theme, onThemeChange
 
   return <div className={mobile?"companion-shell handset":"companion-shell"} data-panel={panel ?? "closed"} data-phase={phase} data-capture={holding?(abandon?"cancel":"record"):"idle"}>
     <header className="shell-header app-drag-region">
-      <div className="shell-brand"><JarvisLogo/><strong>Jarvis</strong></div>
-      {mobile&&<button className="mesh-indicator" onClick={()=>toggle("devices")}><i data-online={isLive}/>{runtime.mobileLabel??"设备"}<ChevronRight/></button>}
+      <div className="shell-brand"><JarvisLogo/><strong>{mobile?"栖络":"栖络 Qilo"}</strong></div>
+      {mobile&&<button className="mesh-indicator" aria-expanded={panel==="devices"} onClick={()=>toggle("devices")}>
+        {unpaired?<QrCode/>:<i data-online={isLive}/>}{unpaired?"扫码配对":"设备管理"}<ChevronRight/>
+      </button>}
+      {!mobile&&window.desktopApp?.phoneOpen&&<button className="pair-desktop app-no-drag" onClick={()=>{
+        void window.desktopApp?.phoneOpen?.().catch(()=>setIssue("设备中心正在启动，请稍后重试。"))
+      }}><QrCode/>连接手机</button>}
       {!mobile&&!mesh&&window.desktopApp?.kernel&&<button className="mesh-indicator app-no-drag" aria-expanded={panel==="devices"} aria-label="跨端设备" onClick={()=>toggle("devices")}>工作台<ChevronRight/></button>}
       {mesh && <button className="mesh-indicator app-no-drag" aria-expanded={panel === "devices"} aria-label="跨端设备" title={mesh.notice || "跨端设备"}
         onClick={() => toggle("devices")}><i data-online={!mesh.offline && mesh.online > 0}/>{mesh.offline ? "跨端离线" : mesh.online+"/"+mesh.total+" 在线"}{mesh.notice && <span className="mesh-notice">{mesh.notice}</span>}<ChevronRight/></button>}
       <nav className="shell-tools app-no-drag" aria-label="工作区">
+        {!mobile&&<button className="workspace-toggle" title="切换工作台" aria-label="工作台视图" aria-pressed={workspace} onClick={()=>{
+          localStorage.setItem("jarvis.workspace",workspace?"off":"on");setWorkspace(!workspace)
+        }}><PanelsTopLeft/>{workspace?"精简视图":"工作台"}</button>}
         <button title="新建对话" aria-label="新建对话" onClick={create} disabled={busy || working || connecting}><Plus/></button>
         <button title="历史会话" aria-label="历史会话" onClick={() => openSettings("sessions")}><History/></button>
         <button title="切换主题" aria-label="切换主题" onClick={() => onThemeChange(theme === "dark" ? "light" : "dark")}>{theme === "dark" ? <Sun/> : <Moon/>}</button>
@@ -271,6 +292,11 @@ export function CompanionView({ runtime, characterSettings, theme, onThemeChange
         <button title="隐藏到托盘" aria-label="隐藏到托盘" onClick={() => void window.desktopWindow?.close?.()}><X/></button>
       </div>}
     </header>
+    {workspace&&!mobile&&<Workspace info={mesh} open={tab=>{
+      if(tab==="会话"){openSettings("sessions");return}
+      if(tab==="模型"){openSettings("runtime");return}
+      show("devices");setEntry({tab})
+    }}/>}
     <main className="ambient-stage">
       <div className="orb-anchor">
         <div className="orb-light" />
@@ -287,12 +313,12 @@ export function CompanionView({ runtime, characterSettings, theme, onThemeChange
       <section className="island-content" aria-hidden={!panel} inert={!panel} aria-label={titles[lastPanel]}>
         <div key={lastPanel} className="island-page">
           <div className="island-title">
-            <strong>{titles[lastPanel]}</strong>
+            <strong>{mobile&&lastPanel==="devices"?"设备管理":titles[lastPanel]}</strong>
             {!mobile && lastPanel === "chat" && <button onClick={() => openSettings("sessions")} title="历史会话" aria-label="打开历史会话"><History/></button>}
             {lastPanel === "quick" && <button onClick={() => openSettings("runtime")} title="模型与语音" aria-label="模型与语音"><Settings2/></button>}
             <button onClick={() => show(null)} title="收起" aria-label="收起面板"><X/></button>
           </div>
-          {mounted && lastPanel === "devices" && (mobile?<PhonePanel/>:<MeshPanel info={mesh}/>)}
+          {mounted && lastPanel === "devices" && (mobile?<PhonePanel/>:<MeshPanel info={mesh} entry={entry}/>)}
           {mounted && lastPanel === "quick" && <div className="island-quick">
             {speech && <div className="mode-picker" role="group" aria-label="对话方式" data-mode={speech.mode}>
               {Object.entries(modes).map(([key,label]) => <button key={key} disabled={working || connecting} onClick={() => changeMode(key)} aria-pressed={speech.mode === key}>{label}</button>)}
@@ -330,8 +356,10 @@ export function CompanionView({ runtime, characterSettings, theme, onThemeChange
                   setInput(prompt);textBox.current?.focus()
                 }}><Icon/>{label}</button>)}</div></div>
                 : runtime.messages.map((message,i,list) => <ChatBubble key={message.id} message={message}
-                  edit={message.role==="user"&&!input?text=>{setInput(text);textBox.current?.focus()}:undefined}
-                  retry={!busy&&!working&&!connecting&&i===list.length-1&&message.role==="assistant"&&!message.tool&&list[i-1]?.role==="user"?()=>send(list[i-1].text):undefined}/>)}
+                  locked={busy||working||connecting} limit={mobile?1200:undefined}
+                  replace={i===list.length-2&&list[i+1]?.role==="assistant"&&!list[i+1].tool}
+                  edit={message.role==="user"?text=>send(text,message.id):undefined}
+                  retry={!busy&&!working&&!connecting&&i===list.length-1&&message.role==="assistant"&&!message.tool&&list[i-1]?.role==="user"?()=>send(list[i-1].text,list[i-1].id):undefined}/>)}
             </div>
             {away&&<button className="chat-jump" aria-label="回到最新消息" onClick={()=>{if(scroll.current)scroll.current.scrollTop=scroll.current.scrollHeight}}><ArrowDown/></button>}
             <form className="chat-entry" onSubmit={event=>{event.preventDefault();send()}}>
@@ -342,9 +370,10 @@ export function CompanionView({ runtime, characterSettings, theme, onThemeChange
                     if(e.key!=="Enter"||e.nativeEvent.isComposing||e.keyCode===229||e.shiftKey||mobile)return
                     e.preventDefault();send()
                   }}
-                  aria-label="输入消息" placeholder={busy?"可先输入下一条消息":"给 Jarvis 发消息"}/>
+                  aria-label="输入消息" placeholder={busy?"可先输入下一条消息":"给栖络发消息"}/>
                 <InputGroupAddon align="inline-end">
-                  <InputGroupButton size="icon-sm" aria-label="发送消息" type="submit" disabled={!input.trim()||busy||working||connecting}><ArrowUp/></InputGroupButton>
+                  {interruptible?<InputGroupButton key="stop" size="icon-sm" aria-label="停止当前回复" title="停止当前回复" type="button" onClick={()=>realtimeStore.interrupt()}><Square fill="currentColor"/></InputGroupButton>:
+                  <InputGroupButton key="send" size="icon-sm" aria-label="发送消息" type="submit" disabled={!input.trim()||busy||working||connecting}><ArrowUp/></InputGroupButton>}
                 </InputGroupAddon>
               </InputGroup>
             </form>
@@ -353,7 +382,7 @@ export function CompanionView({ runtime, characterSettings, theme, onThemeChange
       </section>
 
       <IslandActivity open={!!panel||!!settings} center={runtime.phone?.kernel} alerts={runtime.phone?.alerts}
-        visit={page=>{show("devices");window.requestAnimationFrame(()=>window.dispatchEvent(new CustomEvent("jarvis-visit",{detail:mobile&&page==="工作台"?"记忆":page})))}}/>
+        visit={page=>{show("devices");window.requestAnimationFrame(()=>window.dispatchEvent(new CustomEvent("jarvis-visit",{detail:page})))}}/>
       <div className="island-bar">
         <button className="voice-main" data-hold={push} data-pressed={holding} data-cancel={abandon}
           disabled={!push&&(connecting || runtime.interrupting || (!interruptible && working))}
@@ -388,7 +417,7 @@ export function CompanionView({ runtime, characterSettings, theme, onThemeChange
           <TabsContent value="character" className="pane-page">
             <CharacterSettingsPanel settings={characterSettings} onSettingsChange={onUpdateCharacterSettings} onAction={onTriggerCharacterAction}/>
           </TabsContent>
-          <TabsContent value="runtime" className="pane-page"><ModelPanel/></TabsContent>
+          <TabsContent value="runtime" className="pane-page"><ModelPanel devices={()=>{setSettings(null);show("devices")}}/></TabsContent>
           <TabsContent value="sessions" className="pane-page"><SessionPanel/></TabsContent>
         </Tabs>
       </SheetContent>
