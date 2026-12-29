@@ -1680,7 +1680,8 @@ app.whenReady().then(() => {
   const textPrompt=require("./text-stream.cjs").textStream("http://127.0.0.1:"+Number(process.env.JARVIS_PORT||3030),
     data=>mainWindow?.webContents.send("qilo:text-event",data))
   ipcMain.on("qilo:text",(event,message)=>{
-    if(textOnly && event.sender===mainWindow?.webContents && !JARVIS_WEB_URL)void textPrompt(message)
+    if(event.sender===mainWindow?.webContents && event.senderFrame===event.sender.mainFrame &&
+       event.sender.getURL().startsWith("file:") && !JARVIS_WEB_URL)void textPrompt(message)
   })
   ipcMain.handle("backend:get-config", () => {
     const bridgeManaged = Boolean(JARVIS_BRIDGE_URL);
@@ -1956,7 +1957,7 @@ app.whenReady().then(() => {
       if(!res.ok)return {error:res.status===409?"请等待本轮对话结束":"工具列表暂不可用"};
       return await res.json();
     }
-    if(!["list","run","toggle","approve","cancel","retry","drive","bind","permission","talk","halt","routes","history"].includes(input?.op))return null;
+    if(!["list","run","toggle","approve","cancel","retry","drive","bind","permission","talk","halt","routes","history","initiative"].includes(input?.op))return null;
     const nativeWindow=mainWindow;
     input={...input,file:null,tests:"syntax"};
     if(input.op==="bind"&&!input.remove){

@@ -5,13 +5,14 @@ import "./task-center.css"
 import {SharedThread,type Flow} from "./shared-thread"
 import {ServiceAccess,serviceTitle,type ServiceGrant} from "./service-access"
 import {LifePanel} from "./life-panel"
+import {Initiative,type Goal} from "./initiative"
 import {Workbench} from "./workbench"
 
 type Plugin={key:string;name:string;sites:string;hint:string;enabled:boolean;locked:boolean;confirm:boolean}
 type Step={site:string;state:string;text:string;attempt:number}
 type Job={delegate?:string;canClean?:boolean;name:string;id:string;kind:string;state:string;steps:Step[];arg:string;origin:string;result:string;created:number}
 type Tool={name:string;description:string;active:boolean}
-export type Center={flow?:Flow|null;permissions?:ServiceGrant[];watches?:string[];nextWeekly?:number;edge?:boolean;plugins:Plugin[];jobs:Job[];online:string[]}
+export type Center={initiative?:Goal|null;flow?:Flow|null;permissions?:ServiceGrant[];watches?:string[];nextWeekly?:number;edge?:boolean;plugins:Plugin[];jobs:Job[];online:string[]}
 export type Reply={routes?:Record<string,string>;page?:Flow;project?:string;device?:string;devices?:string[];kernel?:Center;tools?:Tool[];error?:string}
 const states:Record<string,string>={confirm:"待确认",queued:"等待终端",running:"执行中",done:"已完成",partial:"部分完成",failed:"失败",cancelled:"已取消"}
 const sites:Record<string,string>={vps:"VPS",pc:"电脑",phone:"手机",x3:"X3",desktop:"电脑",agent:"智能体",routine:"自动交付"}
@@ -122,6 +123,8 @@ export function TaskCenter({phone,page,onTasks,entry}:{entry?:{tab:string;shared
       onTask={()=>{setTab("任务");onTasks?.()}}/>}
     {center&&view==="任务"&&<>
       {!center.flow&&entry?.shared&&<p className="tc-note">请在配对时开启随身模式、对话与共享记忆。</p>}
+      {center.flow&&<Initiative key={"goal-"+(data?.device??"phone")} center={center} busy={busy||disconnected}
+        send={fields=>void dispatch("initiative",fields)}/>}
       {center.flow&&<SharedThread key={data?.device??"phone"} flow={center.flow} initialOpen={entry?.shared} offline={disconnected} busy={busy}
         send={(op,fields)=>void dispatch(op,fields)} openJob={id=>{
           const job=document.getElementById("paired-job-"+id)

@@ -252,7 +252,8 @@ export function CompanionView({ runtime, characterSettings, theme, onThemeChange
     if (!text || busy || working || connecting) return false
     let sent=false
     await act(async () => {
-      if (!isLive) await realtimeStore.connect(false)
+      // A typed turn must never wait for ASR, microphone permissions or TTS.
+      if (!isLive && (mobile||!window.desktopApp?.textPrompt)) await realtimeStore.connect(false)
       if (sleeping) await realtimeStore.setSleeping(false)
       if (!realtimeStore.sendText(text,editId)) throw new Error()
       sent=true

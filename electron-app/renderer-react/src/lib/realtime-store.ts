@@ -290,8 +290,8 @@ class RealtimeStore {
       const createdAt=(t.stamp??0)*1000
       const live=t.phase==="running"||t.phase==="queued"
       const status=t.phase==="queued"?"等待上一轮结束":t.phase==="running"?"正在处理…":t.phase==="interrupted"?"已停止":"本轮未完成"
-      messages.push({id:"shared-"+t.id+"-q",role:"user",text:t.question,createdAt})
-      messages.push({id:"shared-"+t.id+"-a",role:"assistant",text:t.answer||status,createdAt,
+      if(t.source!=="initiative")messages.push({id:"shared-"+t.id+"-q",role:"user",text:t.question,createdAt})
+      messages.push({id:"shared-"+t.id+"-a",role:"assistant",text:(t.source==="initiative"?"主动跟进 · ":"")+(t.answer||status),createdAt,
         streaming:live,error:t.phase==="failed"})
     }
     this.update({messages})
@@ -376,6 +376,7 @@ class RealtimeStore {
   private currentUserId: string | null = null
   private currentAssistantId: string | null = null
   private activeAssistantRequestId: string | null = null
+  private textRequest:string|null=null
   private responseTimer: ReturnType<typeof setTimeout> | null = null
   private responseActive = false
   private interruptPending = false
@@ -508,7 +509,7 @@ class RealtimeStore {
   }
 
   private sendInterruptSignal(requestId: string | null = null) {
-    if(this.state.backend.textOnly){
+    if(this.state.backend.textOnly||this.textRequest&&this.textRequest===requestId){
       window.desktopApp?.textPrompt?.({type:"interrupt",request_id:requestId})
       return true
     }
@@ -544,6 +545,7 @@ class RealtimeStore {
       return
     }
     this.stopPlayback()
+    if(this.textRequest===requestId&&requestId)this.sendInterruptSignal(requestId)
     const error = normalizeRealtimeError({ type: "assistant.error", code: "timeout" })
     this.settleAssistant({ requestId, text: error.message, error: true })
     this.update({
@@ -1380,7 +1382,10 @@ class RealtimeStore {
       || this.state.phase === "thinking"
       || this.state.phase === "speaking"
       || this.interruptPending
-    if (!normalized || responseBusy || (!this.state.backend.textOnly && this.ws?.readyState !== WebSocket.OPEN)) return false
+    const direct=!!globalThis.window?.desktopApp?.textPrompt&&
+      (this.state.backend.textOnly||this.ws?.readyState!==WebSocket.OPEN)
+    if(!normalized||responseBusy||(!direct&&this.ws?.readyState!==WebSocket.OPEN))return false
+    if(direct&&!this.route)return false
     this.speechEndAt = null
     const requestId = makeRequestId()
     this.currentUserId = this.addQuestion(normalized,editId)
@@ -1390,7 +1395,8 @@ class RealtimeStore {
     this.startResponseTimer()
     try {
       const request={type:"text.input",request_id:requestId,text:normalized,tts_options:{}}
-      if(this.state.backend.textOnly)window.desktopApp!.textPrompt!({...request,session_id:this.route})
+      this.textRequest=direct?requestId:null
+      if(direct)window.desktopApp!.textPrompt!({...request,session_id:this.route})
       else this.ws!.send(JSON.stringify(request))
     } catch (error) {
       const normalizedError = normalizeRealtimeError({ type: "error", message: String(error instanceof Error ? error.message : error) })
@@ -1434,7 +1440,7 @@ class RealtimeStore {
 
   async retryLastMessage() {
     if (this.responseActive || this.interruptPending || !this.state.lastUserText) return false
-    if (this.ws?.readyState !== WebSocket.OPEN) await this.connect(false)
+    if (this.ws?.readyState !== WebSocket.OPEN&&!window.desktopApp?.textPrompt) await this.connect(false)
     return this.sendText(this.state.lastUserText)
   }
 

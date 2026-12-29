@@ -5,7 +5,7 @@ import "./shared-thread.css"
 type Item={id:string;name:string;state:string}
 export type Turn={id:string;seq:number;source:string;owner:string;phase:string;question:string;answer:string;tasks:Item[];helpers?:{site:string;phase:string}[];stamp?:number}
 export type Flow={before?:number|null;through?:number;generation?:number;nodes:string[];turns:Turn[]}
-const names:Record<string,string>={vps:"VPS",phone:"手机",pc:"电脑",x3:"X3"}
+const names:Record<string,string>={initiative:"主动目标",vps:"VPS",phone:"手机",pc:"电脑",x3:"X3"}
 const labels:Record<string,string>={queued:"排队中",running:"执行中",failed:"未完成",interrupted:"已中断",confirm:"待确认",cancelled:"已取消",done:"完成",partial:"部分完成"}
 export function SharedThread({flow,busy,offline,send,openJob,initialOpen}:{
   flow:Flow;initialOpen?:boolean;busy:boolean;offline:boolean;send:(op:string,fields:Record<string,unknown>)=>void;openJob:(id:string)=>void

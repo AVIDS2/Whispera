@@ -176,3 +176,30 @@ test("paired snapshots merge by turn, never replay voice, and forget old pages",
   store.addPage({generation:1,turns:[turn(19)]})
   assert.equal(store.getSnapshot().messages.length,0)
 })
+
+test("typed desktop turns use the active session immediately while voice is offline", () => {
+  const original=store.ws, ipc=[]
+  const desktop=window.desktopApp
+  try {
+    store.ws=null
+    store.update({connection:"offline",sessionId:"jarvis-direct",phase:"idle",backend:{textOnly:false}})
+    window.desktopApp={textPrompt:m=>ipc.push(m),startVoiceServices:()=>assert.fail("voice boot")}
+    assert.equal(store.sendText("直接发文字"),true)
+    assert.equal(ipc.length,1)
+    const {request_id,session_id}=ipc[0]
+    assert.equal(session_id,"jarvis-direct")
+    emit("assistant.started",{request_id})
+    emit("assistant.delta",{request_id,text:"已经收到"})
+    emit("assistant.completed",{request_id,text:"已经收到"})
+    assert.equal(store.getSnapshot().messages.at(-1).text,"已经收到")
+    assert.equal(store.sendText("第二条"),true)
+    store.ws=original
+    store.interrupt()
+    assert.equal(ipc.at(-1).type,"interrupt")
+    assert.equal(ipc.at(-1).request_id,ipc[1].request_id)
+    emit("interrupt.ack",{request_id:ipc[1].request_id})
+  } finally {
+    store.ws=original
+    window.desktopApp=desktop
+  }
+})
