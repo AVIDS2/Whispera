@@ -1668,10 +1668,26 @@ app.whenReady().then(() => {
     if (event.sender !== mainWindow?.webContents || JARVIS_WEB_URL) throw new Error("请在本地桌面设置中切换")
     return speech.save(values)
   })
+  const qiloHome = path.resolve(REPO_ROOT,"../jarvis")
+  const textOnly = !!JARVIS_BRIDGE_URL && !fs.existsSync(path.join(qiloHome,"runtime/streaming.enabled")) &&
+    fs.existsSync(path.join(qiloHome,"runtime/desktop-installed"))
+  let components
+  ipcMain.handle("qilo:components",async(event,op)=>{
+    if(event.sender !== mainWindow?.webContents || JARVIS_WEB_URL)throw Error("Desktop only")
+    components ||= require("./components.cjs").componentManager(qiloHome,dialog,shell)
+    return components(mainWindow,op)
+  })
+  const textPrompt=require("./text-stream.cjs").textStream("http://127.0.0.1:"+Number(process.env.JARVIS_PORT||3030),
+    data=>mainWindow?.webContents.send("qilo:text-event",data))
+  ipcMain.on("qilo:text",(event,message)=>{
+    if(textOnly && event.sender===mainWindow?.webContents && !JARVIS_WEB_URL)void textPrompt(message)
+  })
   ipcMain.handle("backend:get-config", () => {
     const bridgeManaged = Boolean(JARVIS_BRIDGE_URL);
     const llmConfig = bridgeManaged ? null : loadLlmConfig();
     return {
+      textOnly,
+      needsMobile:fs.existsSync(path.join(qiloHome,"runtime/compact-base"))&&!fs.existsSync(path.join(qiloHome,"runtime/mobile-env/mobile.ready")),
       httpBase: BACKEND_HTTP_BASE,
       wsUrl: BACKEND_WS_URL,
       bridgeUrl: JARVIS_BRIDGE_URL,
@@ -1831,7 +1847,7 @@ app.whenReady().then(() => {
 
   createWindow();
   createTray();
-  if (!JARVIS_WEB_URL && process.env.JARVIS_PREWARM === "1") {
+  if (!textOnly && !JARVIS_WEB_URL && process.env.JARVIS_PREWARM === "1") {
     void startVoiceServices().catch(() => sendServiceEvent("start.error", {service:"realtime"}));
   }
   const personal = JARVIS_WEB_URL ? null : require("./personal.cjs").createPersonal(
@@ -1980,7 +1996,7 @@ app.whenReady().then(() => {
     if (!res.ok) throw new Error("Offline");
     fs.mkdirSync(folder,{recursive:true});
     fs.writeFileSync(path.join(folder,"current-session.txt"),getJarvisSessionId() || "");
-    void startVoiceServices().catch(() => sendServiceEvent("start.error", {service:"realtime"}));
+    if(!textOnly)void startVoiceServices().catch(() => sendServiceEvent("start.error", {service:"realtime"}));
     return shell.openExternal(url);
   });
   ipcMain.handle("jarvis:mesh-open", (event) => {

@@ -65,6 +65,13 @@ contextBridge.exposeInMainWorld("desktopApp", {
     return ()=>ipcRenderer.removeListener("jarvis:notice",notify)
   },
   kernel: (request) => ipcRenderer.invoke("jarvis:kernel", request),
+  components: op => ipcRenderer.invoke("qilo:components",op),
+  textPrompt: message=>ipcRenderer.send("qilo:text",message),
+  onTextEvent: callback=>{
+    const relay=(_,data)=>callback(data)
+    ipcRenderer.on("qilo:text-event",relay)
+    return ()=>ipcRenderer.removeListener("qilo:text-event",relay)
+  },
   computerLoad: () => ipcRenderer.invoke("jarvis:computer-load"),
   meshStatus: () => ipcRenderer.invoke("jarvis:mesh-status"),
   phoneOpen: () => ipcRenderer.invoke("jarvis:phone-open"),

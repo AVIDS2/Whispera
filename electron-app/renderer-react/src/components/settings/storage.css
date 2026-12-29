@@ -1,0 +1,25 @@
+.companion-pane .pane-nav:has([value=storage]),.companion-pane .pane-nav:has([role=tab]:nth-child(4)){grid-template-columns:1fr 1.45fr 1fr 1fr}
+.pane-nav:has([role=tab]:nth-child(4))::before{width:calc((100% - 8px) / 4.45)}
+.pane-nav:has([role=tab]:nth-child(4)):has(:nth-child(2)[aria-selected=true])::before{transform:translateX(122.5%) scaleX(1.45)}
+.pane-nav:has([role=tab]:nth-child(4)):has(:nth-child(3)[aria-selected=true])::before{transform:translateX(245%)}
+.pane-nav:has([role=tab]:nth-child(4)[aria-selected=true])::before{transform:translateX(345%)}
+.companion-pane .pane-nav:has([role=tab]:nth-child(4)) [role=tab]{gap:4px;font-size:12px}
+.q-storage{padding:4px 16px 30px;color:var(--pane-ink);font-size:14px}
+.q-storage h3{font-size:16px;font-weight:600;margin:20px 4px 12px}
+.q-storage section{background:var(--pane-surface);border-radius:23px;padding:2px 14px}
+.qs-row{display:flex;gap:11px;align-items:center;padding:17px 0}
+.qs-row+.qs-row{border-top:1px solid var(--pane-stroke)}
+.qs-row>span{color:var(--tone);display:grid;place-items:center;border-radius:50%;width:36px;height:36px;flex:none;background:color-mix(in srgb,var(--tone) 11%,transparent)}
+.qs-row>div{flex:1;min-width:0}
+.q-storage svg{width:16px;height:16px}
+.q-storage p,.q-storage details,.q-storage aside{color:var(--pane-secondary);font-size:12px;line-height:1.65;overflow-wrap:anywhere;user-select:text}
+.q-storage>p,.q-storage details{margin:10px 5px}
+.q-storage summary{cursor:pointer}
+.q-storage aside{padding:12px 15px;background:var(--pane-surface);border-radius:16px}
+.qs-buttons{display:flex;justify-content:flex-end;gap:8px;padding-bottom:14px}
+.q-storage button,.q-storage small{font-size:12px;display:inline-flex;gap:5px;align-items:center;padding:9px 12px;border-radius:20px;color:var(--tone);transition:background .16s,transform .16s}
+.q-storage button{background:color-mix(in srgb,var(--tone) 12%,transparent)}
+.q-storage button:hover{background:color-mix(in srgb,var(--tone) 21%,transparent)}
+.q-storage button:active{transform:scale(.96)}
+.q-storage button:disabled{opacity:.6}
+.qs-buttons button:last-child{background:var(--tone);color:var(--on-tone)}

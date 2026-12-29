@@ -4,7 +4,7 @@ import "./companion-panels.css"
 import "./island.css"
 import { useState, useRef, useEffect } from "react"
 import {
-  PanelsTopLeft, QrCode, CalendarDays, ListChecks, FolderSearch, Mic, MicOff, ArrowUp, ArrowDown, Settings2, MessageCircle, Sparkles,
+  HardDrive, PanelsTopLeft, QrCode, CalendarDays, ListChecks, FolderSearch, Mic, MicOff, ArrowUp, ArrowDown, Settings2, MessageCircle, Sparkles,
   AudioLines, MessagesSquare, Moon, Sun, X, Plus, Network, ChevronUp, ChevronRight,
   Minus, Maximize2, Square, LoaderCircle, History, MousePointer2, Headphones,
 } from "lucide-react"
@@ -16,6 +16,7 @@ import { CharacterSettingsPanel, type CharacterAction, type CharacterSettings } 
 import { ModelPanel } from "@/components/settings/model-panel"
 import { desktop, engines, modes, type SpeechSettings } from "@/components/settings/runtime-settings"
 import { VolumeControl } from "@/components/settings/audio-controls"
+import {StoragePanel} from "@/components/settings/storage-panel"
 import { SessionPanel } from "@/components/settings/session-panel"
 import { ChatBubble } from "@/components/chat/chat-bubble"
 import { GrokCharacterHost } from "@/components/character/grok-character-host"
@@ -37,10 +38,10 @@ type CompanionViewProps = {
 }
 
 type Panel = "chat" | "devices" | "quick"
-type Page = "character" | "runtime" | "sessions"
+type Page = "character" | "runtime" | "sessions" | "storage"
 const titles = { chat: "对话", devices: "跨端设备", quick: "快捷控制" }
 const links = [
-  ["character", "角色", Sparkles], ["runtime", "模型与语音", AudioLines], ["sessions", "会话", MessagesSquare],
+  ["character", "角色", Sparkles], ["runtime", "模型与语音", AudioLines], ["sessions", "会话", MessagesSquare], ["storage","存储",HardDrive],
 ] as const
 
 function HoldHint({cancel,ready}:{cancel:boolean;ready:boolean}){
@@ -120,7 +121,8 @@ export function CompanionView({ runtime, characterSettings, theme, onThemeChange
   const interruptible = speaking || runtime.phase === "thinking"
   const follow = characterSettings.followPointer && !characterSettings.manualHold && !characterSettings.paused
   const phase = connecting ? "connecting" : sleeping ? "sleeping" : speaking ? "speaking" : thinking ? "thinking" : listening ? "listening" : "idle"
-  const canHold=!mobile||!!(runtime.phone?.portable&&runtime.phoneVoice&&isLive&&!runtime.phone.pcSpeech)
+  const textOnly=!!runtime.backend.textOnly
+  const canHold=!mobile?!textOnly:!!(runtime.phone?.portable&&runtime.phoneVoice&&isLive&&!runtime.phone.pcSpeech)
   const push=holdMode&&canHold
   useEffect(()=>{
     if(mobile&&push)native("ptt","warm")
@@ -160,10 +162,10 @@ export function CompanionView({ runtime, characterSettings, theme, onThemeChange
     const id=window.setTimeout(()=>setMounted(false),240)
     return ()=>window.clearTimeout(id)
   },[panel])
-  const primary = holding ? abandon?"松开取消":runtime.micReady?"松开发送":"正在准备" : push&&!busy&&!runtime.phonePreparing?"按住说话":runtime.phonePreparing ? "正在准备语音" : mobile && !isLive ? unpaired?"扫码配对":runtime.mobileLabel??"设备管理" : mobile && !runtime.phoneVoice ? "跨端设备" : runtime.interrupting ? "正在停止" : connecting ? "正在连接" : speaking ? "正在朗读" : thinking ? (runtime.phase === "asr" ? "正在识别" : "正在思考") : sleeping ? "唤醒栖络" : listening ? "正在聆听" : "连续对话"
+  const primary = textOnly&&!busy?"开启语音":holding ? abandon?"松开取消":runtime.micReady?"松开发送":"正在准备" : push&&!busy&&!runtime.phonePreparing?"按住说话":runtime.phonePreparing ? "正在准备语音" : mobile && !isLive ? unpaired?"扫码配对":runtime.mobileLabel??"设备管理" : mobile && !runtime.phoneVoice ? "跨端设备" : runtime.interrupting ? "正在停止" : connecting ? "正在连接" : speaking ? "正在朗读" : thinking ? (runtime.phase === "asr" ? "正在识别" : "正在思考") : sleeping ? "唤醒栖络" : listening ? "正在聆听" : "连续对话"
   const voiceLabel = push?primary:interruptible ? "停止回应" : listening ? "进入待机" : primary
   const engine = speech ? engines[speech.engine]?.split(" · ")[0] : null
-  const subtitle = push?(interruptible?"轻点停止 · 按住插话":runtime.phase==="asr"?"已松开 · 正在转写":runtime.phonePreparing||"松开发送 · 滑出取消"):mobile ? !isLive?"打开设备中心":!runtime.phoneVoice?"手机已配对":runtime.phonePreparing?runtime.phonePreparing:interruptible?"开口打断 · 轻点停止":listening?"轻点关闭麦克风":runtime.phone?.portable&&!runtime.phone.pcSpeech?"随身模式 · 连续对话":"轻点开始 · 自动接续" : connecting ? "正在准备语音服务" : interruptible ? "轻点停止" : sleeping ? "轻点唤醒" : [engine, speech && modes[speech.mode]].filter(Boolean).join("  ·  ") || "轻点开始 · 自动接续"
+  const subtitle = textOnly&&!busy?"下载可选的本地语音组件":push?(interruptible?"轻点停止 · 按住插话":runtime.phase==="asr"?"已松开 · 正在转写":runtime.phonePreparing||"松开发送 · 滑出取消"):mobile ? !isLive?"打开设备中心":!runtime.phoneVoice?"手机已配对":runtime.phonePreparing?runtime.phonePreparing:interruptible?"开口打断 · 轻点停止":listening?"轻点关闭麦克风":runtime.phone?.portable&&!runtime.phone.pcSpeech?"随身模式 · 连续对话":"轻点开始 · 自动接续" : connecting ? "正在准备语音服务" : interruptible ? "轻点停止" : sleeping ? "轻点唤醒" : [engine, speech && modes[speech.mode]].filter(Boolean).join("  ·  ") || "轻点开始 · 自动接续"
   const latestText = runtime.messages.at(-1)?.text
 
   function show(next: Panel | null) {
@@ -178,6 +180,7 @@ export function CompanionView({ runtime, characterSettings, theme, onThemeChange
     setSettings(page)
   }
   useEffect(()=>{if(unpaired)show("devices")},[unpaired])
+  useEffect(()=>{if(textOnly)show("chat")},[textOnly])
   const mesh = useMesh(panel === "devices", kind => {
     if (kind === "stop" && interruptible) realtimeStore.interrupt()
     if (kind === "resume") show("chat")
@@ -229,6 +232,7 @@ export function CompanionView({ runtime, characterSettings, theme, onThemeChange
     if(mobile&&runtime.phonePreparing){native("mic");return}
     if(mobile&&(!isLive||!runtime.phoneVoice)){toggle("devices");return}
     if (interruptible) { realtimeStore.interrupt(); return }
+    if(textOnly){openSettings("storage");return}
     void act(async () => {
       if (listening) { await realtimeStore.setSleeping(true); return }
       if (!isLive || !runtime.micReady) await realtimeStore.connect(true)
@@ -272,6 +276,7 @@ export function CompanionView({ runtime, characterSettings, theme, onThemeChange
         {unpaired?<QrCode/>:<i data-online={isLive}/>}{unpaired?"扫码配对":"设备管理"}<ChevronRight/>
       </button>}
       {!mobile&&window.desktopApp?.phoneOpen&&<button className="pair-desktop app-no-drag" onClick={()=>{
+        if(runtime.backend.needsMobile){openSettings("storage");return}
         void window.desktopApp?.phoneOpen?.().catch(()=>setIssue("设备中心正在启动，请稍后重试。"))
       }}><QrCode/>连接手机</button>}
       {!mobile&&!mesh&&window.desktopApp?.kernel&&<button className="mesh-indicator app-no-drag" aria-expanded={panel==="devices"} aria-label="跨端设备" onClick={()=>toggle("devices")}>工作台<ChevronRight/></button>}
@@ -413,11 +418,12 @@ export function CompanionView({ runtime, characterSettings, theme, onThemeChange
       <SheetContent side="right" className="companion-pane app-no-drag">
         <SheetHeader className="pane-header"><SheetTitle className="flex items-center gap-2"><Settings2 className="size-4"/>设置</SheetTitle></SheetHeader>
         <Tabs value={settings ?? lastPage} onValueChange={page => openSettings(page as Page)} className="pane-tabs min-h-0 flex-1 gap-0">
-          <TabsList className="pane-nav">{links.filter(([key])=>!mobile||key!=="sessions").map(([key, title, Icon]) => <TabsTrigger key={key} value={key}><Icon/>{title}</TabsTrigger>)}</TabsList>
+          <TabsList className="pane-nav">{links.filter(([key])=>!mobile||(key!=="sessions"&&key!=="storage")).map(([key, title, Icon]) => <TabsTrigger key={key} value={key}><Icon/>{title}</TabsTrigger>)}</TabsList>
           <TabsContent value="character" className="pane-page">
             <CharacterSettingsPanel settings={characterSettings} onSettingsChange={onUpdateCharacterSettings} onAction={onTriggerCharacterAction}/>
           </TabsContent>
           <TabsContent value="runtime" className="pane-page"><ModelPanel devices={()=>{setSettings(null);show("devices")}}/></TabsContent>
+          <TabsContent value="storage" className="pane-page"><StoragePanel/></TabsContent>
           <TabsContent value="sessions" className="pane-page"><SessionPanel/></TabsContent>
         </Tabs>
       </SheetContent>

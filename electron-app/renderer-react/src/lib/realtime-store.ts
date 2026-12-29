@@ -28,6 +28,8 @@ export type JarvisSession = {
 }
 
 export type BackendConfig = {
+  textOnly?: boolean
+  needsMobile?:boolean
   httpBase: string
   wsUrl: string
   bridgeUrl: string
@@ -106,7 +108,11 @@ export type MeshInfo = {
   count?: number
   checked?: number
 }
+export type StorageInfo = {active:string;installation:string;pending?:string;backup?:string;failed?:boolean;external:boolean;voice:boolean;memory:boolean;mobile:boolean;job?:string;stage:string;result:string}
 type DesktopApp = {
+  components?:(op:string)=>Promise<StorageInfo>
+  textPrompt?:(event:VoiceEvent)=>void
+  onTextEvent?:(listener:(event:VoiceEvent)=>void)=>()=>void
   onActivity?: (callback:(jobs:import("@/components/companion/task-center").Center["jobs"])=>void)=>()=>void
   onNotice?: (callback:(data:{body:string;id:string})=>void)=>()=>void
   kernel?: (request:Record<string,unknown>) => Promise<import("@/components/companion/task-center").Reply|null>
@@ -403,6 +409,10 @@ class RealtimeStore {
   }
 
   private sendInterruptSignal(requestId: string | null = null) {
+    if(this.state.backend.textOnly){
+      window.desktopApp?.textPrompt?.({type:"interrupt",request_id:requestId})
+      return true
+    }
     if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return false
     this.ws.send(JSON.stringify({ type: "interrupt", request_id: requestId || makeRequestId("interrupt") }))
     return true
@@ -627,6 +637,7 @@ class RealtimeStore {
     if (this.bootstrapPromise) return this.bootstrapPromise
     this.bootstrapPromise = (async () => {
       const desktop = window.desktopApp
+      desktop?.onTextEvent?.(event=>this.handleMessage(event))
       const [infoResult, config, storedSession, sessionsResult] = await Promise.all([
         desktop?.getInfo?.().catch(() => ({})) ?? Promise.resolve({}),
         desktop?.getBackendConfig?.().catch(() => ({})) ?? Promise.resolve({}),
@@ -845,6 +856,11 @@ class RealtimeStore {
       return
     }
     await this.bootstrap()
+    if(this.state.backend.textOnly){
+      if(withMicrophone)throw Error("请在存储设置下载语音组件")
+      this.update({connection:"live",serviceReady:true,phase:"idle"})
+      return
+    }
     if (this.ws?.readyState === WebSocket.OPEN) {
       if (withMicrophone) await this.ensureMicrophone()
       if (!this.responseActive) {
@@ -1250,7 +1266,7 @@ class RealtimeStore {
       || this.state.phase === "thinking"
       || this.state.phase === "speaking"
       || this.interruptPending
-    if (!normalized || responseBusy || !this.ws || this.ws.readyState !== WebSocket.OPEN) return false
+    if (!normalized || responseBusy || (!this.state.backend.textOnly && this.ws?.readyState !== WebSocket.OPEN)) return false
     this.speechEndAt = null
     const requestId = makeRequestId()
     this.currentUserId = this.addQuestion(normalized,editId)
@@ -1259,7 +1275,9 @@ class RealtimeStore {
     this.update({ phase: "thinking", visualState: "sending", error: "", errorCode: null, errorRecoverable: false, lastUserText: normalized })
     this.startResponseTimer()
     try {
-      this.ws.send(JSON.stringify({ type: "text.input", request_id: requestId, text: normalized, tts_options: {} }))
+      const request={type:"text.input",request_id:requestId,text:normalized,tts_options:{}}
+      if(this.state.backend.textOnly)window.desktopApp!.textPrompt!({...request,session_id:this.state.sessionId})
+      else this.ws!.send(JSON.stringify(request))
     } catch (error) {
       const normalizedError = normalizeRealtimeError({ type: "error", message: String(error instanceof Error ? error.message : error) })
       this.settleAssistant({ text: normalizedError.message, error: true })
