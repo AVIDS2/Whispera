@@ -42,4 +42,6 @@
 .tc-shortcuts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px;margin-top:12px}
 .companion-shell .task-center .tc-shortcuts button{font-size:13px;background:var(--well);padding:8px 2px;margin:0;border-radius:15px;color:var(--ink);transition:background .2s}
 .companion-shell .task-center .tc-shortcuts [aria-pressed=true]{background:var(--ink);color:var(--glass)}
-.tc-result,.tc-step{user-select:text;white-space:pre-line}
+.tc-result,.tc-step{user-select:text;white-space:pre-line;overflow-wrap:anywhere}
+.task-center .tc-run+.tc-run{margin-top:8px}
+.task-center .tc-run select{flex:1;min-width:0;text-overflow:ellipsis}

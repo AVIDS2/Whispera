@@ -9,7 +9,7 @@ type Plugin={key:string;name:string;sites:string;hint:string;enabled:boolean;loc
 type Step={site:string;state:string;text:string;attempt:number}
 type Job={name:string;id:string;kind:string;state:string;steps:Step[];arg:string;origin:string;result:string;created:number}
 type Tool={name:string;description:string;active:boolean}
-export type Center={nextWeekly?:number;edge?:boolean;plugins:Plugin[];jobs:Job[];online:string[]}
+export type Center={watches?:string[];nextWeekly?:number;edge?:boolean;plugins:Plugin[];jobs:Job[];online:string[]}
 export type Reply={project?:string;device?:string;devices?:string[];kernel?:Center;tools?:Tool[];error?:string}
 const states:Record<string,string>={confirm:"待确认",queued:"等待终端",running:"执行中",done:"已完成",partial:"部分完成",failed:"失败",cancelled:"已取消"}
 const sites:Record<string,string>={vps:"VPS",pc:"电脑",phone:"手机",x3:"X3",desktop:"电脑",agent:"智能体",routine:"自动交付"}
@@ -74,6 +74,16 @@ export function TaskCenter({phone,page,onTasks,entry}:{entry?:{tab:string};phone
   const plugins=center?.plugins??[]
   const options=plugins.filter(p=>p.enabled)
   const selected=options.find(p=>p.key===kind)??options[0]
+  const [target,setTarget]=useState("x3")
+  const [metric,setMetric]=useState("overview")
+  const [source,setSource]=useState("library")
+  const [dest,setDest]=useState("x3")
+  const [verb,setVerb]=useState("start")
+  const linux=selected?.key==="diagnose"||selected?.key==="service"||selected?.key==="rollback"||selected?.key==="release"
+  const input=selected?.key==="diagnose"?target+"|"+metric:selected?.key==="rollback"?target:
+    selected?.key==="service"?target+"|"+verb+"|"+(arg.trim()||"monitor"):
+    selected?.key==="release"&&arg.trim()?target+"|"+arg.trim():
+    selected?.key==="transfer"&&arg.trim()&&source!==dest?source+"|"+dest+"|"+arg.trim():selected?.key==="transfer"?"":arg.trim()
   const pending=center?.jobs.filter(j=>j.state==="confirm").length??0
   const matches=(s:string)=>s.toLowerCase().includes(query.toLowerCase().trim())
   return <section className="task-center">
@@ -90,6 +100,14 @@ export function TaskCenter({phone,page,onTasks,entry}:{entry?:{tab:string};phone
       onTask={()=>{setTab("任务");onTasks?.()}}/>}
     {center&&view==="任务"&&<>
       <div className="tc-line"><Layers3/><strong>跨端任务</strong><span>{center.online.map(s=>sites[s]).join(" · ")} 在线</span></div>
+      {options.some(p=>p.key==="fusion")&&<>
+        <div className="tc-shortcuts">{[["fusion","联合分析"],["dispatch","送报告到电脑"],["diagnose","系统诊断"],["transfer","跨端传送"],["service","服务管理"],["audit","操作记录"]].map(([key,title])=>options.some(p=>p.key===key)&&<button key={key} aria-pressed={selected?.key===key} onClick={()=>{setKind(key);setArg("")}}>{title}</button>)}</div>
+        {center.watches?.map(v=>{
+          const [site,,alias]=v.split("|")
+          return <div className="tc-note" key={v}>{sites[site]} · {alias==="monitor"?"资源监测":alias+" 自动恢复"} 已开启
+            <button disabled={busy} onClick={()=>dispatch("run",{kind:"service",arg:site+(alias==="monitor"?"|stop|":"|unwatch|")+alias})}>申请关闭</button></div>
+        })}
+      </>}
       {options.some(p=>p.key==="weekly")&&<>
         <div className="tc-note">{center.edge?"X3 已直连 VPS · 电脑离线也能记录":"等待 X3 直连 · 可先提交任务"}</div>
         <div className="tc-shortcuts">{[["progresslog","记进展"],["expense","记支出"],["weekly","周报"],["ledger","账本"],["lookup","检索"],["handoff","送到电脑"]].map(([key,title])=>options.some(p=>p.key===key)&&<button key={key} aria-pressed={selected?.key===key} onClick={()=>{setKind(key);setArg("")}}>{title}</button>)}</div>
@@ -99,18 +117,31 @@ export function TaskCenter({phone,page,onTasks,entry}:{entry?:{tab:string};phone
       {selected&&<div className="tc-box">
         <div className="tc-run"><select aria-label="选择任务" value={selected.key} onChange={e=>{setKind(e.target.value);setArg("")}}>
           {options.map(p=><option key={p.key} value={p.key}>{badges[p.key]??p.name}</option>)}</select>
-        <button disabled={busy||!!selected.hint&&!arg.trim()} onClick={()=>{void dispatch("run",{kind:selected.key,arg:selected.hint?arg.trim():""});setArg("")}}><CirclePlay/>{selected.confirm?"创建":"运行"}</button></div>
-        {selected.hint&&<input maxLength={180} value={arg} aria-label={selected.hint} placeholder={selected.hint} onChange={e=>setArg(e.target.value)}/>}
-        <div className="tc-note">{selected.key==="health"?"自动汇总已启用的终端，离线项将单独标记":selected.key==="autoweek"?"确认后替换原计划，每周自动写入电脑收件箱，可随时关闭":selected.key==="handoff"?"确认后由 X3 生成周报，电脑上线后收件，最多等待 24 小时":selected.key==="code"?"确认后会将所选源码发送至桌面模型，改动只进独立分支":selected.key==="weekly"?"汇总最近 7 天的进展、阻碍、计划、资料和开销":selected.confirm?"请核对任务卡，确认后执行":"在 "+selected.sites.split(" ").map(s=>sites[s]).join("、")+" 执行"}</div>
+        <button disabled={busy||!!selected.hint&&!input} onClick={()=>{void dispatch("run",{kind:selected.key,arg:selected.hint?input:""});setArg("")}}><CirclePlay/>{selected.confirm?"创建":"运行"}</button></div>
+        {linux&&<div className="tc-run">
+          <select aria-label="目标设备" value={target} onChange={e=>{setTarget(e.target.value);setMetric("overview")}}><option value="x3">X3 开发板</option><option value="vps">VPS 服务器</option></select>
+          {selected.key==="diagnose"&&<select aria-label="诊断项目" value={metric} onChange={e=>setMetric(e.target.value)}>
+            {Object.entries({overview:"资源概览",disk:"磁盘空间",network:"网络接口",process:"进程占用",services:"服务状态",logs:"运行日志",files:"交换区文件",releases:"已发布版本",...target==="x3"?{bpu:"BPU 占用",ros:"ROS 2 自检"}:{}}).map(([id,label])=><option key={id} value={id}>{label}</option>)}
+          </select>}
+          {selected.key==="service"&&<select aria-label="服务操作" value={verb} onChange={e=>setVerb(e.target.value)}>{Object.entries({start:"启动",stop:"停止",restart:"重启",watch:"启用自动恢复",unwatch:"停止自动恢复"}).map(([id,label])=><option key={id} value={id}>{label}</option>)}</select>}
+        </div>}
+        {selected.key==="transfer"&&<div className="tc-run">{[source,dest].map((value,i)=><select aria-label={i?"接收端":"发送端"} value={value} key={i} onChange={e=>(i?setDest:setSource)(e.target.value)}>
+          {Object.entries({library:"随身文件库",pc:"电脑",x3:"X3",vps:"VPS"}).map(([id,label])=><option key={id} value={id}>{i?"到":"从"}{label}</option>)}
+        </select>)}</div>}
+        {selected.hint&&!["diagnose","rollback"].includes(selected.key)&&<input maxLength={150} value={arg} aria-label={selected.hint} placeholder={({transfer:"文件名（含扩展名）",service:"服务别名，默认 monitor",release:"已验证的编程任务编号",inference:"X3 交换区图片名"} as Record<string,string>)[selected.key]??selected.hint} onChange={e=>setArg(e.target.value)}/>}
+        <div className="tc-note">{selected.key==="service"?"monitor 每分钟检查一次资源。自动恢复只适用于预授权服务，连续两次失败才重启，至少间隔 10 分钟。":selected.key==="transfer"?"单文件最多 8 MiB。电脑交换区在文档下的 Qilo Exchange 配对目录。":selected.key==="dispatch"?"各端并行采样，离线项单独标明。报告将保存到电脑文档下的 Qilo Exchange。":selected.key==="inference"?"先将不超过 2 MiB 的 JPG 或 PNG 送到 X3。推理仅在 BPU 空闲时运行。":selected.key==="release"||selected.key==="rollback"?"切换已验证的代码快照，不自动运行。":selected.key==="health"?"自动汇总已启用的终端，离线项将单独标记":selected.key==="autoweek"?"确认后替换原计划，每周自动写入电脑收件箱，可随时关闭":selected.key==="handoff"?"确认后由 X3 生成周报，电脑上线后收件，最多等待 24 小时":selected.key==="code"?"确认后会将所选源码发送至桌面模型，改动只进独立分支":selected.key==="weekly"?"汇总最近 7 天的进展、阻碍、计划、资料和开销":selected.confirm?"请核对任务卡，确认后执行":"在 "+selected.sites.split(" ").map(s=>sites[s]).join("、")+" 执行"}</div>
       </div>}
       {!center.jobs.length&&<div className="tc-empty"><Clock3/>还没有任务</div>}
       {center.jobs.map(j=><article key={j.id} data-state={j.state}>
         <div className="tc-line">{j.state==="done"?<Check/>:j.state==="running"?<LoaderCircle className="tc-spin"/>:<Clock3/>}<strong>{j.name}</strong><span>{states[j.state]}</span></div>
         <div className="tc-note">{sites[j.origin]} · {new Date(j.created*1000).toLocaleString("zh-CN",{month:"numeric",day:"numeric",hour:"2-digit",minute:"2-digit"})}{j.arg?" · "+j.arg:""}</div>
-        {j.steps.length>1?j.steps.map(s=><div className="tc-step" key={s.site}><b>{sites[s.site]}</b>{s.text||states[s.state]}</div>):j.result&&<div className="tc-result">{j.result}</div>}
-        {j.steps[0]?.state==="done"&&["weekly","handoff","lookup","ledger"].includes(j.kind)&&<button onClick={async()=>{
+        {j.steps.length>1?j.steps.map((s,i)=><div className="tc-step" key={s.site+i}><b>{j.kind==="dispatch"&&i===j.steps.length-1?"交付":sites[s.site]}</b>{s.text||states[s.state]}</div>):j.result&&<div className="tc-result">{j.result}</div>}
+        {j.steps.length>1&&j.result&&["fusion","dispatch"].includes(j.kind)&&<div className="tc-result">{j.result.split("\n")[0]}</div>}
+        {j.kind==="code"&&j.state==="done"&&options.some(p=>p.key==="release")&&<button onClick={()=>{setArg(j.id);setKind("release")}}>选择此分支发布</button>}
+        {j.state==="confirm"&&j.kind==="service"&&j.arg.includes("|watch|")&&<div className="tc-note">确认后将持续监测。连续两次失败时自动重启该服务，每 10 分钟最多一次。</div>}
+        {j.steps[0]?.state==="done"&&["weekly","handoff","lookup","ledger","fusion","dispatch","diagnose","audit"].includes(j.kind)&&<button onClick={async()=>{
           try{
-            const text=j.steps[0].text
+            const text=["fusion","dispatch"].includes(j.kind)?j.result:j.steps[0].text
             if(desktop)await navigator.clipboard.writeText(text)
             else native("copyResult",text)
             setCopied(j.id);window.setTimeout(()=>setCopied(""),1800)
