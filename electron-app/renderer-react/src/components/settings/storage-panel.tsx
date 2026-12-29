@@ -3,7 +3,7 @@ import {Database,FolderOpen,HardDrive,Smartphone,Mic,Check,Download,LoaderCircle
 import type { StorageInfo } from "@/lib/realtime-store"
 import "./storage.css"
 
-const stages:Record<string,string>={packages:"安装运行环境",memory:"下载记忆与文字识别组件",voice:"下载语音模型",check:"验证语音模型"}
+const stages:Record<string,string>={packages:"安装运行环境",mobile:"安装手机连接服务",memory:"下载记忆与文字识别组件",voice:"下载语音模型",check:"验证语音模型"}
 export function StoragePanel(){
   const [data,setData]=useState<StorageInfo>()
   const [busy,setBusy]=useState(false)

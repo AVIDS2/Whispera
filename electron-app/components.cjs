@@ -23,7 +23,7 @@ function componentManager(home,dialog,shell){
     child.stdout.on("data",data=>{
       const lines=(buf+data.toString()).split(/\r?\n/)
       buf=lines.pop()
-      for(const line of lines)if(/^J9:(packages|memory|voice|check|bytes:)/.test(line))stage=line.slice(3)
+      for(const line of lines)if(/^J9:(packages|memory|voice|check|mobile|bytes:)/.test(line))stage=line.slice(3)
     })
     child.once("error",()=>{result="error"})
     child.once("close",code=>{job=null;result=code===0?"done":"error"})

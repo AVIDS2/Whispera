@@ -1,6 +1,6 @@
 // Keep the same conversation and stop events when no voice engine is installed.
 function textStream(base, emit) {
-  let active
+  let active,settling=Promise.resolve()
   return async function handle(m) {
     const request_id=m?.request_id
     if (typeof request_id!=="string" || request_id.length>160) return
@@ -10,15 +10,24 @@ function textStream(base, emit) {
         const {controller,session}=active
         active=null
         controller.abort()
-        await fetch(base+"/v1/sessions/"+encodeURIComponent(session)+"/abort",
-          {method:"POST",signal:AbortSignal.timeout(950)}).catch(()=>{})
+        const route=base+"/v1/sessions/"+encodeURIComponent(session)
+        settling=(async()=>{
+          const signal=AbortSignal.timeout(3000)
+          await fetch(route+"/abort",{method:"POST",signal})
+          while(!signal.aborted){
+            const res=await fetch(route+"/state",{signal})
+            if(!res.ok||!(await res.json()).running)return
+            await new Promise(resolve=>setTimeout(resolve,60))
+          }
+        })().catch(()=>{})
+        await settling
       }
       send("interrupt.ack")
       return
     }
     if(m.type!=="text.input" || typeof m.text!=="string" || !m.text.trim() ||
        !/^jarvis-[\w.-]+$/.test(m.session_id) || active){
-      send("assistant.error",{message:"会话暂时不可用，请稍后重试。"})
+      send("assistant.error",{code:"upstream",message:"会话暂时不可用，请稍后重试。"})
       return
     }
     const controller=new AbortController()
@@ -26,6 +35,8 @@ function textStream(base, emit) {
     active=turn
     send("assistant.started")
     try{
+      await settling
+      if(active!==turn)return
       const res=await fetch(base+"/v1/chat/completions",{
         method:"POST",headers:{"Content-Type":"application/json"},signal:controller.signal,
         body:JSON.stringify({stream:true,session_id:m.session_id,messages:[{role:"user",content:m.text}]})
@@ -55,7 +66,7 @@ function textStream(base, emit) {
       }
       throw Error()
     }catch{
-      if(active===turn)send("assistant.error",{message:"文字服务暂时不可用，请检查模型连接或重试。"})
+      if(active===turn)send("assistant.error",{code:"upstream",message:"文字服务暂时不可用，请检查模型连接或重试。"})
     }finally{
       if(active===turn)active=null
     }
