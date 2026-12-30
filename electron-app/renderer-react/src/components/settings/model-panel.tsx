@@ -129,7 +129,7 @@ export function ModelPanel({devices}:{devices:()=>void}){
         <Secret key={id} label="API 密钥" saved={!!(matching&&provider.configured)} value={secret} onChange={v=>{enter(v);reset()}}/>
       </fieldset>
       <Actions busy={working} valid={valid} changed={changed} message={message} error={failed} run={run}
-        disclosure={(mobile?"密钥保存在 VPS":"密钥由 Windows 加密保存")+"，测试可能计费"}
+        disclosure={(mobile?"密钥保存在配对的随身服务上":"密钥由 Windows 加密保存")+"，测试可能计费"}
         details={(custom?"使用支持工具调用的流式 /chat/completions 接口。"+(mobile?"仅限公网 HTTPS 域名和默认端口。":"支持 HTTPS 或本机回环 HTTP。"):"")+"对话、相关记忆和工具结果会发给选定的模型。"}
         extra={provider.custom&&<button className="model-forget" disabled={!!working} onClick={()=>confirm?run("remove"):ask(true)}>{confirm?"确认移除密钥":"移除自填密钥"}</button>}/>
       {mobile&&changed&&<p className="pane-note">切换后将清空随身对话上下文。</p>}

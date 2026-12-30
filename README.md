@@ -2,13 +2,13 @@
 
 # Whispera
 
-## Jarvis 0.4.0 配套桌面端
+## 栖络 Qilo 0.9.1 配套桌面端
 
-[下载 Windows x64 及资源包](https://github.com/AVIDS2/jarvis/releases/tag/v0.4.0) · [安装与模型说明](https://github.com/AVIDS2/jarvis#快速开始)
+[下载 Windows x64 及资源包](https://github.com/AVIDS2/jarvis/releases/tag/v0.9.1) · [安装与模型说明](https://github.com/AVIDS2/jarvis#快速开始)
 
-Android APK 和 Windows 共用 renderer-react，安卓仅桥接扫码、音频、通知与跨网连接。参见 [配对与部署](https://github.com/AVIDS2/jarvis/blob/main/mesh/MOBILE.md)。
+Android APK 和 Windows 共用 renderer-react，安卓端负责配对、音频、通知与授权的设备操作。参见 [配对与部署](https://github.com/AVIDS2/jarvis/blob/main/mesh/MOBILE.md)。
 
-这个分支为 Jarvis 提供 React 灵动岛、原创声波环、流式转写、本地语音合成和打断控制。按 Ctrl + J 输入文字，按 Ctrl + 逗号打开语音设置。基础安装使用 MeloTTS，EXE 加 --local-voice 可安装三套可选本地声音和话轮控制器。默认由 DeepSeek 处理文本和记忆提取。下文保留 Whispera 独立运行方式和原版演示。
+栖络在 Windows 和 Android 上共用对话界面和实时工作台。桌面基础包支持文字对话。本地语音、记忆和手机连接可在「设置 → 存储」中按需下载。配置随身服务后，可在已配对设备之间接续对话、跟踪任务和查看回执。下文保留 Whispera 独立运行方式和原版演示。
 
 ## Whispera standalone
 

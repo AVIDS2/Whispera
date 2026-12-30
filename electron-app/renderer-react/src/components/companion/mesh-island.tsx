@@ -1,12 +1,10 @@
+import {deviceCards} from "./devices"
+import {useRealtimeStore} from "@/lib/realtime-store"
 import { TaskCenter } from "./task-center"
 import { useEffect, useRef, useState } from "react"
-import { ArrowUpRight, Cpu, Monitor, Server, Smartphone } from "lucide-react"
+import { ArrowUpRight, Smartphone } from "lucide-react"
 import type { MeshInfo } from "@/lib/realtime-store"
 
-const devices = [
-  ["worker", "电脑", Monitor], ["phone", "手机", Smartphone],
-  ["hub", "X3", Cpu], ["witness", "VPS", Server],
-] as const
 
 export function useMesh(open: boolean, onControl: (kind: "resume" | "stop") => void) {
   const callback = useRef(onControl)
@@ -38,18 +36,18 @@ export function useMesh(open: boolean, onControl: (kind: "resume" | "stop") => v
 
 export function MeshPanel({ info,entry }: { entry?:{tab:string}; info: MeshInfo | null }) {
   const [error, setError] = useState("")
+  const devices=deviceCards(info,useRealtimeStore().center)
   const online = info && !info.offline
   return <div className="mesh-panel">
-    <div className="mesh-grid">{devices.map(([key, label, Icon]) => {
-      const active = online && info.roles.includes(key)
-      return <div key={key} data-online={!!active}>
+    <div className="mesh-grid" style={{gridTemplateColumns:"repeat("+devices.length+",minmax(0,1fr))"}}>{devices.map(({id,label,Icon,online:active}) => {
+      return <div key={id} data-online={!!active}>
         <Icon/><strong>{label}</strong><span><i/>{active ? "在线" : "离线"}</span>
       </div>
     })}</div>
     <TaskCenter entry={entry}/>
     {online ? <>
-      <p>手机{info.verified ? "已核验" : "未核验"} · 规划器{info.planner ? "在线" : "离线"} · {info.version}</p>
-      {info.environment && <p>X3 {info.environment.soc_c ?? "—"} °C · 可用 {info.environment.free_mb ?? "—"} MiB · C3 {info.environment.c3 ? "在线" : "离线"}</p>}
+      <p>{info.roles.includes("phone")&&(info.verified?"手机已核验 · ":"手机未核验 · ")}规划器{info.planner ? "在线" : "离线"} · {info.version}</p>
+      {info.roles.includes("hub") && info.environment && <p>开发板 {info.environment.soc_c ?? "—"} °C · 可用 {info.environment.free_mb ?? "—"} MiB{info.environment.c3 && " · 传感器在线"}</p>}
       {info.goal && <p>{info.goal} · {info.phase}
         {!!info.count && <progress aria-label="已核验文件" max={info.count} value={info.checked ?? 0}/>}</p>}
     </> : <p>点击「连接手机」，生成随身码或同一 Wi-Fi 直连码。</p>}
@@ -57,7 +55,7 @@ export function MeshPanel({ info,entry }: { entry?:{tab:string}; info: MeshInfo 
       setError("")
       void window.desktopApp?.phoneOpen?.().catch(() => setError("网关未就绪，请稍后再试。若仍失败，请检查安装和本机 19446 端口。"))
     }}>连接手机与设备管理 <Smartphone/></button>}
-    {window.desktopApp?.meshOpen && <button className="island-link" onClick={() => {
+    {online && window.desktopApp?.meshOpen && <button className="island-link" onClick={() => {
       setError("")
       void window.desktopApp?.meshOpen?.().catch(() => setError("控制台未能打开，请检查跨端服务。"))
     }}>打开跨端控制台 <ArrowUpRight/></button>}

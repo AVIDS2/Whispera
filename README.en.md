@@ -2,13 +2,13 @@
 
 # Whispera
 
-## Jarvis 0.4.0 desktop runtime
+## 栖络 Qilo 0.9.1 desktop runtime
 
-[Windows x64 download and resources](https://github.com/AVIDS2/jarvis/releases/tag/v0.4.0) · [Setup guide](https://github.com/AVIDS2/jarvis#快速开始)
+[Windows x64 download and resources](https://github.com/AVIDS2/jarvis/releases/tag/v0.9.1) · [Setup guide](https://github.com/AVIDS2/jarvis#快速开始)
 
 The Windows app and the Android APK share the same React renderer. See the [mobile setup guide](https://github.com/AVIDS2/jarvis/blob/main/mesh/MOBILE.md).
 
-This fork powers the Jarvis voice island with a pointer-responsive visualizer, streaming recognition and local speech synthesis. The base installer uses MeloTTS. Pass --local-voice to add three local voices and the duplex turn controller. DeepSeek handles text reasoning and memory extraction by default. The standalone Whispera instructions and original demo follow.
+Qilo shares its chat UI and live task view between Windows and Android. The Windows installer includes text chat. Voice, memory and phone connectivity are optional downloads. Pair with a self-hosted service to continue conversations across devices. Standalone Whispera instructions follow.
 
 ## Whispera standalone
 

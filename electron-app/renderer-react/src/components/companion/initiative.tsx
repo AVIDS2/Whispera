@@ -1,3 +1,4 @@
+import {knownSites} from "./devices"
 import {useState} from "react"
 import {ArrowRight,ChevronDown,Cpu,Monitor,Orbit,Server,Smartphone} from "lucide-react"
 import type {Center} from "./task-center"
@@ -9,10 +10,10 @@ type Run={analysis?:string;uid:string;owner:string;stamp:number;mode:string;summ
 export type Goal={goal:string;preference:string;quietFrom:number;quietTo:number;interval:number;learn:boolean;
   samples:Record<string,Sample>;events:boolean;due:number;next:string;memory:{id:string;text:string}[];runs:Run[]}
 const icons={phone:Smartphone,pc:Monitor,x3:Cpu,vps:Server}
-const site:Record<string,string>={phone:"手机",pc:"电脑",x3:"X3",vps:"VPS"}
+const site:Record<string,string>={phone:"手机",pc:"电脑",x3:"开发板",vps:"服务器"}
 const status:Record<string,string>={running:"执行中",notify:"主动提醒",quiet:"保持安静",waiting:"等待回执",checked:"已复核",handoff:"接力",later:"稍后复查",
   failed:"未完成",interrupted:"已中断",done:"已完成",confirm:"待确认",queued:"排队中",cancelled:"已取消",partial:"部分完成"}
-const demo="比较各端可用空间。调用系统诊断核实 VPS 磁盘，结合实际回执推荐文件存放位置。第一次请主动通知我，之后仅在出现明显变化时提醒。"
+const demo="比较各端可用空间。调用系统诊断核实磁盘容量，结合实际回执推荐文件存放位置。第一次请主动通知我，之后仅在出现明显变化时提醒。"
 const stamp=(t:number)=>new Date(t*1000).toLocaleTimeString("zh-CN",{hour12:false})
 export function Initiative({center,busy,send,compact}:{compact?:boolean;center:Center;busy:boolean;send:(m:Record<string,unknown>)=>void}){
   const data=center.initiative
@@ -22,16 +23,18 @@ export function Initiative({center,busy,send,compact}:{compact?:boolean;center:C
   const [pref,preference]=useState("")
   const [learn,remember]=useState(false)
   const [night,quiet]=useState(true)
-  const [target,choose]=useState("vps")
+  const [chosen,choose]=useState("")
   const enabled=(id:string)=>center.plugins.some(p=>p.key===id&&p.enabled)
   const active=data?.runs[0]
   const can=enabled("proactive")&&enabled("fusion")
-  const nodes=center.flow?.nodes??[]
+  const visible=knownSites(center)
+  const nodes=(center.flow?.nodes??[]).filter(id=>visible.includes(id))
+  const target=chosen||nodes[0]||""
   return <section className="initiative">
     <button className="ig-head" onClick={()=>show(!open)} aria-expanded={open}><Orbit/>
       <span>主动目标<small>{data?(active?status[active.mode]+" · "+active.cause:"正在采集各端状态"):"让栖络持续关注一件事"}</small></span><ChevronDown/></button>
     {open&&<div className="ig-content">
-      <div className="ig-sites">{(Object.keys(icons) as (keyof typeof icons)[]).map(s=>{
+      <div className="ig-sites" style={{gridTemplateColumns:"repeat("+Math.max(1,visible.length)+",minmax(0,1fr))"}}>{(Object.keys(icons) as (keyof typeof icons)[]).filter(id=>visible.includes(id)).map(s=>{
         const Icon=icons[s],v=data?.samples[s]
         const m=v?.metrics
         return <div key={s} data-fresh={!!v?.fresh}><Icon/><strong>{site[s]}</strong>
@@ -43,8 +46,8 @@ export function Initiative({center,busy,send,compact}:{compact?:boolean;center:C
       {!data?<>
         <label>希望栖络关注什么？<textarea maxLength={600} rows={4} value={goal} onChange={e=>setGoal(e.target.value)}/></label>
         <div className="ig-actions"><button onClick={()=>setGoal(demo)}>联合巡检</button>
-          <button onClick={()=>setGoal("关注已授权的通知和文件变动，发现可能与毕设有关的新要求时，先查随身资料并给出下一步建议。没有相关进展时保持安静。")}>跟进毕设</button>
-          <button onClick={()=>setGoal("对比各设备资源，核实服务器状态，并提出一条保存巡检结论的随手记请求。等待我确认后再核对是否保存成功，勿重复提交。")}>巡检并记笔记</button></div>
+          <button onClick={()=>setGoal("关注已授权的通知和文件变动，发现可能与项目有关的新要求时，先查随身资料并给出下一步建议。没有相关进展时保持安静。")}>跟进项目</button>
+          <button onClick={()=>setGoal("对比各设备资源，核实可用空间，并提出一条保存巡检结论的随手记请求。等待我确认后再核对是否保存成功，勿重复提交。")}>巡检并记笔记</button></div>
         <label>我的偏好<input value={pref} maxLength={200} placeholder="例如，结论放在最前面" onChange={e=>preference(e.target.value)}/></label>
         <label>评估时机<select value={minutes} onChange={e=>setMinutes(Number(e.target.value))}>
           <option value={0}>启动、新事件或指定复查时</option>

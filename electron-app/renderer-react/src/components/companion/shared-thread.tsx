@@ -5,13 +5,14 @@ import "./shared-thread.css"
 type Item={id:string;name:string;state:string}
 export type Turn={id:string;seq:number;source:string;owner:string;phase:string;question:string;answer:string;tasks:Item[];helpers?:{site:string;phase:string}[];stamp?:number}
 export type Flow={before?:number|null;through?:number;generation?:number;nodes:string[];turns:Turn[]}
-const names:Record<string,string>={initiative:"主动目标",vps:"VPS",phone:"手机",pc:"电脑",x3:"X3"}
+const names:Record<string,string>={initiative:"主动目标",vps:"服务器",phone:"手机",pc:"电脑",x3:"开发板"}
 const labels:Record<string,string>={queued:"排队中",running:"执行中",failed:"未完成",interrupted:"已中断",confirm:"待确认",cancelled:"已取消",done:"完成",partial:"部分完成"}
 export function SharedThread({flow,busy,offline,send,openJob,initialOpen}:{
   flow:Flow;initialOpen?:boolean;busy:boolean;offline:boolean;send:(op:string,fields:Record<string,unknown>)=>void;openJob:(id:string)=>void
 }){
   const [open,setOpen]=useState(initialOpen??false)
-  const [owner,setOwner]=useState("vps")
+  const [chosen,setOwner]=useState("")
+  const owner=chosen||flow.nodes[0]||""
   const [draft,setDraft]=useState("")
   const scroll=useRef<HTMLDivElement>(null)
   const follow=useRef(true)
@@ -45,7 +46,7 @@ export function SharedThread({flow,busy,offline,send,openJob,initialOpen}:{
           {["failed","interrupted"].includes(t.phase)&&<small>请先核对已提交的任务，避免重复操作。</small>}
         </section>)}
       </div>
-      <div className="sf-target"><span>本轮交给</span>{["phone","pc","x3","vps"].map(s=>
+      <div className="sf-target"><span>本轮交给</span>{flow.nodes.map(s=>
         <button key={s} disabled={!flow.nodes.includes(s)} aria-pressed={s===owner} onClick={()=>setOwner(s)}>{names[s]}</button>)}</div>
       <div className="sf-compose">
         <textarea rows={2} value={draft} onChange={e=>setDraft(e.target.value)}

@@ -17,7 +17,7 @@ export function PhonePanel(){
   },[])
   const e=s?.environment
   const unpaired=label==="连接手机"
-  const [guide,setGuide]=useState<"portable"|"lan">("portable")
+  const [guide,setGuide]=useState<"portable"|"lan">("lan")
   useEffect(()=>{setConfirm(false);setTab("设备");setCode("");setNote("")},[serviceReady])
   if(!serviceReady||!s)return <div className="phone-page setup-phone">
     {unpaired?<><h2>连接你的设备</h2>
@@ -56,14 +56,14 @@ export function PhonePanel(){
       </div>}
       {s.portable&&phoneVoice&&s.desktopVoice&&<button onClick={()=>native("pcSpeech",s.pcSpeech?"off":"on")}>{s.pcSpeech?"切回手机语音":"切换到电脑语音与工具"}</button>}
       {s.lan&&<p>{s.desktopVoice?"电脑语音可用":"正在等待电脑语音服务"}<br/>请保持电脑在线。切换随身模式需先解除配对，再扫描电脑生成的随身码。</p>}
-      {!s.lan&&(!s.portable||s.board)&&<><p>X3 芯片 {e?.soc_c??"—"} °C　·　可用 {e?.free_mb??"—"} MiB</p>
-      <p>ESP32-C3 {e?.c3?"在线":"未连接"}　·　{phoneVoice?"语音已授权":"仅授权任务"}</p></>}
+      {!s.lan&&s.board&&<><p>开发板芯片 {e?.soc_c??"—"} °C　·　可用 {e?.free_mb??"—"} MiB</p>
+      <p>{e?.c3&&"传感器在线 · "}{phoneVoice?"语音已授权":"仅授权任务"}</p></>}
       <button onClick={()=>native("pause")}>暂停连接</button>
       <button className="phone-unpair" onClick={()=>confirm?phoneSend("logout"):setConfirm(true)}>{confirm?"确认解除配对":"解除配对"}</button></>}
     {s.portable&&(tab==="实时"||tab==="任务"||tab==="插件"||tab==="工作台")&&<TaskCenter phone={s.kernel} page={tab} onTasks={()=>setTab("任务")}/>}
-    {tab==="任务"&&(!s.portable||s.board)&&<details open={!s.portable}><summary>开发板测试</summary>
-      <button className="phone-primary" disabled={s.portable&&!s.board} onClick={()=>phoneSend("sample")}>{s.portable&&!s.board?"等待 X3 上线":"运行统计测试"}</button>
-      {!s.tasks.length&&<p>由电脑执行，X3 核验，VPS 确认摘要。</p>}
+    {tab==="任务"&&s.board&&<details open={!s.portable}><summary>开发板测试</summary>
+      <button className="phone-primary" onClick={()=>phoneSend("sample")}>运行统计测试</button>
+      {!s.tasks.length&&<p>由电脑执行，开发板核验统计结果。</p>}
       {s.tasks.map((t,i)=><details key={i}><summary>{t.name} · {t.witnessed?"已回执":t.state==="done"?"已核验":"处理中"}</summary>
         <pre>{JSON.stringify(t.result,null,2)}</pre></details>)}</details>}
     {tab==="记忆"&&(e?.shared?<><input value={note} maxLength={240} placeholder={s.portable?"添加随身记忆":"添加一条共享记忆"} onChange={x=>{setNote(x.target.value);setSent(false)}}/>

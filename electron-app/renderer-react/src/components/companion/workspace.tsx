@@ -1,15 +1,13 @@
+import {deviceCards} from "./devices"
+import {useRealtimeStore} from "@/lib/realtime-store"
 import { useEffect, useState } from "react"
-import { Cpu, MemoryStick, History, ListChecks, PanelsTopLeft, Blocks, Wrench, AudioLines, ChevronRight, Monitor, Smartphone, Server, CircuitBoard } from "lucide-react"
+import { Cpu, MemoryStick, History, ListChecks, PanelsTopLeft, Blocks, Wrench, AudioLines, ChevronRight, CircuitBoard } from "lucide-react"
 import type { MeshInfo } from "@/lib/realtime-store"
 
 const links=[
   ["实时","实时智能体",CircuitBoard],["任务","任务进度",ListChecks],["工作台","资料与提醒",PanelsTopLeft],
   ["插件","跨端插件",Blocks],["本机","可用工具",Wrench],
   ["会话","会话记录",History],["模型","模型与语音",AudioLines],
-] as const
-const nodes=[
-  ["worker","电脑",Monitor],["phone","手机",Smartphone],
-  ["hub","开发板",CircuitBoard],["witness","服务器",Server],
 ] as const
 type Sample = NonNullable<Awaited<ReturnType<NonNullable<NonNullable<Window["desktopApp"]>["computerLoad"]>>>>
 const gb=(bytes:number)=>(bytes/1073741824).toFixed(1)
@@ -63,16 +61,15 @@ function Clock(){
 }
 
 export function Workspace({info,open}:{info:MeshInfo|null;open:(tab:string)=>void}){
+  const devices=deviceCards(info,useRealtimeStore().center)
   return <>
     <aside className="workspace-rail ws-left app-no-drag" aria-label="设备概览">
       <Load/>
       <section className="ws-nodes">
         <h2>我的设备</h2>
-        {nodes.map(([key,label,Icon])=>{
-          const known=info&&!info.offline&&Array.isArray(info.roles)
-          const online=known&&info.roles.includes(key)
-          return <div key={key}><Icon/>{label}<small data-active={!!online}>{online?"在线":known?"离线":"未同步"}</small></div>
-        })}
+        {devices.map(({id,label,Icon,online})=>
+          <div key={id}><Icon/>{label}<small data-active={online}>{online?"在线":"离线"}</small></div>
+        )}
       </section>
     </aside>
     <aside className="workspace-rail ws-right app-no-drag" aria-label="工具导航">

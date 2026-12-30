@@ -2002,6 +2002,8 @@ app.whenReady().then(() => {
   ipcMain.handle("jarvis:mesh-status", async (event) => {
     if (event.sender !== mainWindow?.webContents || JARVIS_WEB_URL ||
         process.env.JARVIS_MESH_DISABLED === "1") return null;
+    const meshDir = path.join(process.env.LOCALAPPDATA || app.getPath("userData"), "JarvisMesh");
+    if (!["direct.txt", "hub.pem", "admin.token"].every(file => fs.existsSync(path.join(meshDir, file)))) return null;
     const bundled = path.resolve(REPO_ROOT, "../jarvis/mesh/island.py");
     const entry = fs.existsSync(bundled) ? bundled : path.resolve(REPO_ROOT, "../mesh/island.py");
     if (!fs.existsSync(entry)) return null;

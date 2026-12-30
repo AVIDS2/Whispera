@@ -1,3 +1,4 @@
+import {knownSites} from "./devices"
 import { useCallback, useEffect, useRef, useState } from "react"
 import { Check, ChevronRight, CirclePlay, Clock3, Cpu, Layers3, LoaderCircle, LockKeyhole, Search, Smartphone } from "lucide-react"
 import { native, phoneSend, useRealtimeStore } from "@/lib/realtime-store"
@@ -13,10 +14,10 @@ type Plugin={key:string;name:string;sites:string;hint:string;enabled:boolean;loc
 type Step={stamp?:number;metrics?:Record<string,number>;site:string;state:string;text:string;attempt:number}
 type Job={transfer?:{verified:number;size:number};delegate?:string;canClean?:boolean;name:string;id:string;kind:string;state:string;steps:Step[];arg:string;origin:string;result:string;created:number}
 type Tool={name:string;description:string;active:boolean}
-export type Center={initiative?:Goal|null;flow?:Flow|null;permissions?:ServiceGrant[];watches?:string[];nextWeekly?:number;edge?:boolean;plugins:Plugin[];jobs:Job[];online:string[]}
+export type Center={terminals?:string[];initiative?:Goal|null;flow?:Flow|null;permissions?:ServiceGrant[];watches?:string[];nextWeekly?:number;edge?:boolean;plugins:Plugin[];jobs:Job[];online:string[]}
 export type Reply={routes?:Record<string,string>;page?:Flow;project?:string;device?:string;devices?:string[];kernel?:Center;tools?:Tool[];error?:string}
 const states:Record<string,string>={confirm:"待确认",queued:"等待终端",running:"执行中",done:"已完成",partial:"部分完成",failed:"失败",cancelled:"已取消"}
-const sites:Record<string,string>={vps:"VPS",pc:"电脑",phone:"手机",x3:"X3",desktop:"电脑",agent:"智能体",routine:"自动交付"}
+const sites:Record<string,string>={vps:"服务器",pc:"电脑",phone:"手机",x3:"开发板",desktop:"电脑",agent:"智能体",routine:"自动交付"}
 const badges:Record<string,string>={health:"多端体检",inbox:"收件箱",focus:"专注计时",briefing:"今日简报"}
 const names:Record<string,string>={read:"读取文件",write:"写入文件",ls:"浏览目录",find:"查找文件",grep:"搜索内容",edit:"编辑文件",bash:"命令行",powershell:"PowerShell",terminal_task:"随身任务中心",mesh_agent:"跨端协调",screen_action:"屏幕操作",screen_snapshot:"屏幕截图",screen_state:"窗口状态",desktop_tools:"桌面操作",environment_memory:"环境记忆",delegate_task:"委派任务",cancel_task:"取消委派",retry_task:"重试委派",cleanup_task_history:"清理委派历史",show_assistant_expression:"伙伴表情",set_tts_voice:"语音音色",set_assistant_standby:"待机控制",netease_music:"网易云音乐",youtube_media:"视频播放"}
 
@@ -88,23 +89,39 @@ export function TaskCenter({phone,page,onTasks,entry}:{entry?:{tab:string;shared
     })
   },[desktop,data?.device,view])
   const center=desktop?(live&&live.device===data?.device?live.kernel:data?.kernel):phone
-  const plugins=center?.plugins??[]
+  const visible=knownSites(center)
+  const storage=visible.filter(id=>["pc","x3","vps"].includes(id))
+  const hosts=storage.filter(id=>id!=="pc")
+  const routes=center?.plugins.some(p=>p.key==="library"&&p.enabled)?["library",...storage]:storage
+  const plugins=(center?.plugins??[]).flatMap(p=>{
+    const targets=p.sites.split(" ").filter(id=>visible.includes(id))
+    if(!targets.length||(!visible.includes("x3")&&["autoweek","handoff"].includes(p.key)))return []
+    if(["service","diagnose","rollback","release"].includes(p.key)&&!hosts.length)return []
+    if(p.key==="transfer"&&routes.length<2)return []
+    return [{...p,sites:targets.join(" ")}]
+  })
   const options=plugins.filter(p=>p.enabled)
   const selected=options.find(p=>p.key===kind)??options[0]
-  const [target,setTarget]=useState("x3")
+  const [host,setTarget]=useState("")
+  const target=host||hosts[0]||""
   const [metric,setMetric]=useState("overview")
-  const [source,setSource]=useState("library")
-  const [dest,setDest]=useState("x3")
+  const [from,setSource]=useState("")
+  const source=from||routes[0]||""
+  const [to,setDest]=useState("")
+  const dest=to||routes.find(id=>id!==source)||""
   const [verb,setVerb]=useState("start")
   const [service,setService]=useState("metrics")
   const grants=center?.permissions?.filter(item=>item.site===target)??[]
   const authorized=grants.filter(g=>g.level>0)
   const currentGrant=authorized.find(g=>g.alias===service)
   const alias=service==="monitor"?"monitor":currentGrant?.alias??""
-  const [storeSite,setStoreSite]=useState("pc")
+  const [store,setStoreSite]=useState("")
+  const storeSite=store||storage[0]||""
   const [fileAction,setFileAction]=useState("scan")
   const linux=selected?.key==="diagnose"||selected?.key==="service"||selected?.key==="rollback"||selected?.key==="release"
-  const input=selected?.key==="diagnose"?target+"|"+metric:selected?.key==="rollback"?target:
+  const stale=(linux&&!hosts.includes(target))||(selected?.key==="workdir"&&!storage.includes(storeSite))||
+    (selected?.key==="transfer"&&(!routes.includes(source)||!routes.includes(dest)))
+  const input=stale?"":selected?.key==="diagnose"?target+"|"+metric:selected?.key==="rollback"?target:
     selected?.key==="workdir"?(["read","find"].includes(fileAction)&&!arg.trim()?"":storeSite+"|"+fileAction+(["read","find"].includes(fileAction)?"|"+arg.trim():"")):
     selected?.key==="service"?(alias&&(!["watch","unwatch"].includes(verb)||currentGrant?.level===2)?target+"|"+verb+"|"+alias:""):
     selected?.key==="release"&&arg.trim()?target+"|"+arg.trim():
@@ -119,12 +136,12 @@ export function TaskCenter({phone,page,onTasks,entry}:{entry?:{tab:string;shared
       {data.devices.map(d=><option key={d}>{d}</option>)}</select>}
     {error&&<div role="alert">{error}</div>}
     {!center&&desktop&&view==="实时"&&!busy&&!error&&<section className="ls-welcome"><Layers3/><strong>连接你的第一台设备</strong>
-      <p>选择随身模式，授权对话、共享记忆和跨端插件。用手机扫码后，就能在这里查看设备数据和任务进度。</p>
+      <p>电脑可独立使用。手机可通过同一 Wi-Fi 扫码直连。需要共享任务时，再配置随身服务。</p>
       <button onClick={()=>void window.desktopApp?.phoneOpen?.().catch(()=>setError("设备中心未启动，请检查本机网关"))}><Smartphone/>连接手机</button>
     </section>}
-    {!center&&!(desktop&&view==="实时"&&!busy)&&view!=="本机"&&view!=="工作台"&&!error&&<div className="tc-note">{busy?"正在连接随身服务…":desktop?"在设备中心配对手机并开启随身模式，即可共享任务。":"请检查 VPS 连接和服务版本。"}</div>}
+    {!center&&!(desktop&&view==="实时"&&!busy)&&view!=="本机"&&view!=="工作台"&&!error&&<div className="tc-note">{busy?"正在连接随身服务…":desktop?"在设备中心配对手机并开启随身模式，即可共享任务。":"请检查随身服务连接和版本。"}</div>}
     {view==="实时"&&center&&<LiveStudio key={"LiveStudio-"+(data?.device??"phone")} center={center} offline={desktop?disconnected:!phoneConnected} busy={busy} send={(op,m)=>void dispatch(op,m)}/>}
-    {view==="工作台"&&<LifePanel key={"LifePanel-"+(data?.device??"local")} device={data?.device} paired={!!center}/>}
+    {view==="工作台"&&<LifePanel key={"LifePanel-"+(data?.device??"local")} device={data?.device} paired={!!center} board={visible.includes("x3")}/>}
     {center&&view==="工作台"&&<Workbench key={"Workbench-"+(data?.device??"phone")} device={data?.device} project={data?.project}
       canCode={options.some(p=>p.key==="code")} canRead={options.some(p=>p.key==="library")}
       onTask={()=>{setTab("任务");onTasks?.()}}/>}
@@ -148,7 +165,7 @@ export function TaskCenter({phone,page,onTasks,entry}:{entry?:{tab:string;shared
         })}
       </>}
       {options.some(p=>p.key==="weekly")&&<>
-        <div className="tc-note">{center.edge?"X3 已直连 VPS · 电脑离线也能记录":"等待 X3 直连 · 可先提交任务"}</div>
+        <div className="tc-note">{center.edge?"开发板已连接 · 电脑离线也能记录":"可提交任务，等待开发板处理"}</div>
         <div className="tc-shortcuts">{[["progresslog","记进展"],["expense","记支出"],["weekly","周报"],["ledger","账本"],["lookup","检索"],["handoff","送到电脑"]].map(([key,title])=>options.some(p=>p.key===key)&&<button key={key} aria-pressed={selected?.key===key} onClick={()=>{setKind(key);setArg("")}}>{title}</button>)}</div>
       </>}
       {!!center.nextWeekly&&<div className="tc-note">下次周报 · 北京时间 {new Date(center.nextWeekly*1000).toLocaleString("zh-CN",{timeZone:"Asia/Shanghai",month:"numeric",day:"numeric",hour:"2-digit",minute:"2-digit"})}
@@ -158,7 +175,7 @@ export function TaskCenter({phone,page,onTasks,entry}:{entry?:{tab:string;shared
           {options.filter(p=>p.key!=="cleanup").map(p=><option key={p.key} value={p.key}>{badges[p.key]??p.name}</option>)}</select>
         <button disabled={busy||!!selected.hint&&!input} onClick={()=>{void dispatch("run",{kind:selected.key,arg:selected.hint?input:""});setArg("")}}><CirclePlay/>{selected.confirm?"创建":"运行"}</button></div>
         {linux&&<div className="tc-run">
-          <select aria-label="目标设备" value={target} onChange={e=>{setTarget(e.target.value);setVerb("start");setMetric("overview");if(service==="accelerator")setService("metrics")}}><option value="x3">X3 开发板</option><option value="vps">VPS 服务器</option></select>
+          <select aria-label="目标设备" value={target} onChange={e=>{setTarget(e.target.value);setVerb("start");setMetric("overview");if(service==="accelerator")setService("metrics")}}>{hosts.map(id=><option key={id} value={id}>{sites[id]}</option>)}</select>
           {selected.key==="diagnose"&&<select aria-label="诊断项目" value={metric} onChange={e=>setMetric(e.target.value)}>
             {Object.entries({overview:"资源概览",disk:"磁盘空间",network:"网络接口",process:"进程占用",services:"服务状态",logs:"运行日志",files:"交换区文件",releases:"已发布版本",...target==="x3"?{bpu:"BPU 占用",ros:"ROS 2 自检"}:{}}).map(([id,label])=><option key={id} value={id}>{label}</option>)}
           </select>}
@@ -176,16 +193,16 @@ export function TaskCenter({phone,page,onTasks,entry}:{entry?:{tab:string;shared
           canRefresh={options.some(p=>p.key==="diagnose")} refresh={()=>void dispatch("run",{kind:"diagnose",arg:target+"|services"})}
           save={fields=>{setVerb("start");setService(String(fields.alias));void dispatch("permission",fields)}}/>}
         {selected.key==="workdir"&&<div className="tc-run">
-          <select aria-label="存储设备" value={storeSite} onChange={e=>setStoreSite(e.target.value)}>{["pc","x3","vps"].map(key=><option key={key} value={key}>{sites[key]}</option>)}</select>
+          <select aria-label="存储设备" value={storeSite} onChange={e=>setStoreSite(e.target.value)}>{storage.map(key=><option key={key} value={key}>{sites[key]}</option>)}</select>
           <select aria-label="文件操作" value={fileAction} onChange={e=>{setFileAction(e.target.value);setArg("")}}>
             <option value="scan">清理预览</option><option value="list">按大小排列</option><option value="find">查找文件</option><option value="read">阅读文本</option>
           </select>
         </div>}
         {selected.key==="transfer"&&<div className="tc-run">{[source,dest].map((value,i)=><select aria-label={i?"接收端":"发送端"} value={value} key={i} onChange={e=>(i?setDest:setSource)(e.target.value)}>
-          {Object.entries({library:"随身文件库",pc:"电脑",x3:"X3",vps:"VPS"}).map(([id,label])=><option key={id} value={id}>{i?"到":"从"}{label}</option>)}
+          {Object.entries({library:"随身文件库",pc:"电脑",x3:"开发板",vps:"服务器"}).filter(([id])=>routes.includes(id)).map(([id,label])=><option key={id} value={id}>{i?"到":"从"}{label}</option>)}
         </select>)}</div>}
-        {selected.hint&&selected.key!=="service"&&(selected.key!=="workdir"||["read","find"].includes(fileAction))&&!["diagnose","rollback"].includes(selected.key)&&<input maxLength={150} value={arg} aria-label={selected.hint} placeholder={({workdir:fileAction==="find"?"文件名关键词":"文本文件名（含扩展名）",transfer:"文件名（含扩展名）",service:"请输入已授权的服务别名",release:"已验证的编程任务编号",inference:"X3 交换区图片名"} as Record<string,string>)[selected.key]??selected.hint} onChange={e=>setArg(e.target.value)}/>}
-        <div className="tc-note">{selected.key==="workdir"?"仅访问本配对交换区。预览不会删除文件，只统计超过 24 小时的传输临时文件。":selected.key==="service"?(!alias?"刷新列表，展开服务并设置权限，随后可在此创建操作。":service==="metrics"?"系统每 5 秒采样。异常退出或卡死会自动重启。手动停止后保持停止，直到再次启动或设备重启。":service==="accelerator"?"仅控制栖络的推理入口。停止后暂停图片分类和 ROS 自检。":service==="monitor"?"每分钟检查一次资源，异常时通知。":"仅可操作管理员授权的服务。可先查状态获取别名。"):selected.key==="transfer"?"单文件最多 8 MiB。电脑交换区在文档下的 Qilo Exchange 配对目录。":selected.key==="dispatch"?"各端并行采样，离线项单独标明。报告将保存到电脑文档下的 Qilo Exchange。":selected.key==="inference"?"先将不超过 2 MiB 的 JPG 或 PNG 送到 X3。推理仅在 BPU 空闲时运行。":selected.key==="release"||selected.key==="rollback"?"切换已验证的代码快照，不自动运行。":selected.key==="health"?"自动汇总已启用的终端，离线项将单独标记":selected.key==="autoweek"?"确认后替换原计划，每周自动写入电脑收件箱，可随时关闭":selected.key==="handoff"?"确认后由 X3 生成周报，电脑上线后收件，最多等待 24 小时":selected.key==="code"?"确认后会将所选源码发送至桌面模型，改动只进独立分支":selected.key==="weekly"?"汇总最近 7 天的进展、阻碍、计划、资料和开销":selected.confirm?"请核对任务卡，确认后执行":"在 "+selected.sites.split(" ").map(s=>sites[s]).join("、")+" 执行"}</div>
+        {selected.hint&&selected.key!=="service"&&(selected.key!=="workdir"||["read","find"].includes(fileAction))&&!["diagnose","rollback"].includes(selected.key)&&<input maxLength={150} value={arg} aria-label={selected.name} placeholder={({workdir:fileAction==="find"?"文件名关键词":"文本文件名（含扩展名）",transfer:"文件名（含扩展名）",service:"请输入已授权的服务别名",release:"已验证的编程任务编号",inference:"开发板 交换区图片名"} as Record<string,string>)[selected.key]??selected.hint} onChange={e=>setArg(e.target.value)}/>}
+        <div className="tc-note">{selected.key==="workdir"?"仅访问本配对交换区。预览不会删除文件，只统计超过 24 小时的传输临时文件。":selected.key==="service"?(!alias?"刷新列表，展开服务并设置权限，随后可在此创建操作。":service==="metrics"?"系统每 5 秒采样。异常退出或卡死会自动重启。手动停止后保持停止，直到再次启动或设备重启。":service==="accelerator"?"仅控制栖络的推理入口。停止后暂停图片分类和 ROS 自检。":service==="monitor"?"每分钟检查一次资源，异常时通知。":"仅可操作管理员授权的服务。可先查状态获取别名。"):selected.key==="transfer"?"单文件最多 8 MiB。电脑交换区在文档下的 Qilo Exchange 配对目录。":selected.key==="dispatch"?"各端并行采样，离线项单独标明。报告将保存到电脑文档下的 Qilo Exchange。":selected.key==="inference"?"先将不超过 2 MiB 的 JPG 或 PNG 送到 开发板。推理仅在 BPU 空闲时运行。":selected.key==="release"||selected.key==="rollback"?"切换已验证的代码快照，不自动运行。":selected.key==="health"?"自动汇总已启用的终端，离线项将单独标记":selected.key==="autoweek"?"确认后替换原计划，每周自动写入电脑收件箱，可随时关闭":selected.key==="handoff"?"确认后由 开发板 生成周报，电脑上线后收件，最多等待 24 小时":selected.key==="code"?"确认后会将所选源码发送至桌面模型，改动只进独立分支":selected.key==="weekly"?"汇总最近 7 天的进展、阻碍、计划、资料和开销":selected.confirm?"请核对任务卡，确认后执行":"在 "+selected.sites.split(" ").map(s=>sites[s]).join("、")+" 执行"}</div>
       </div>}
       {!center.jobs.length&&<div className="tc-empty"><Clock3/>还没有任务</div>}
       {center.jobs.map(j=><article key={j.id} tabIndex={-1} id={"paired-job-"+j.id} data-state={j.state}>

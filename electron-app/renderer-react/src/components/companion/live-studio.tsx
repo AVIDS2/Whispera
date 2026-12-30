@@ -1,11 +1,12 @@
+import {knownSites} from "./devices"
 import {useState,useEffect} from "react"
 import {Activity,ArrowUp,Check,ChevronDown,Cpu,Monitor,Server,Smartphone,Radio,RefreshCw,Square,Network} from "lucide-react"
 import {Initiative} from "./initiative"
 import type {Center} from "./task-center"
 import "./live-studio.css"
 
-const nodes=[["phone","手机",Smartphone],["pc","电脑",Monitor],["x3","X3",Cpu],["vps","VPS",Server]] as const
-const name=(id:string)=>nodes.find(n=>n[0]===id)?.[1]??({library:"随身文件库",initiative:"主动目标",desktop:"电脑"} as Record<string,string>)[id]??id
+const supported=[["phone","手机",Smartphone],["pc","电脑",Monitor],["x3","开发板",Cpu],["vps","服务器",Server]] as const
+const name=(id:string)=>supported.find(n=>n[0]===id)?.[1]??({library:"随身文件库",initiative:"主动目标",desktop:"电脑"} as Record<string,string>)[id]??id
 const status:Record<string,string>={queued:"排队中",running:"执行中",done:"已完成",cancelled:"已取消",confirm:"等你确认",failed:"未完成",partial:"部分完成",interrupted:"已中断",quiet:"保持安静",waiting:"等待回执",checked:"已复查",later:"稍后复查",handoff:"已移交",notify:"提醒"}
 const active=(s:string)=>["queued","running"].includes(s)
 const time=(t?:number)=>t?new Date(t*1000).toLocaleTimeString("zh-CN",{hour12:false}):""
@@ -36,7 +37,7 @@ export function LiveStudio({center,send,busy,offline}:{center:Center;send:Send;b
  const {jobs,flow,initiative}=center
  const [now,setNow]=useState(()=>Date.now()/1000)
  const [draft,setDraft]=useState("")
- const [target,setTarget]=useState("vps")
+ const [chosen,setTarget]=useState("")
  const [selected,select]=useState("pc")
  const [pick,pickTurn]=useState("")
  useEffect(()=>{const timer=setInterval(()=>setNow(Date.now()/1000),3000);return()=>clearInterval(timer)},[])
@@ -47,7 +48,10 @@ export function LiveStudio({center,send,busy,offline}:{center:Center;send:Send;b
  const fusion=jobs.find(j=>j.kind==="fusion"||j.kind==="dispatch")
  const run=initiative?.runs[0]
  const pending=jobs.filter(j=>j.state==="confirm")
- const live=flow?.nodes??center.online
+ const visible=knownSites(center)
+ const nodes=supported.filter(([id])=>visible.includes(id))
+ const live=(flow?.nodes??center.online).filter(id=>visible.includes(id))
+ const target=chosen||live[0]||""
  const observe=nodes.map(([id,title,Icon])=>{
     const sample=initiative?.samples[id]
     const step=fusion?.steps.find(s=>s.site===id)
@@ -58,7 +62,8 @@ export function LiveStudio({center,send,busy,offline}:{center:Center;send:Send;b
     return {id,title,Icon,online,metrics,stamp:reading?.stamp,free:metrics?.free_gb,
       label:offline?"已断开":!enabled(id)?"未授权":!online?"离线":step&&active(step.state)?"采集中":!fresh&&reading?.stamp?"已过期":metrics?"在线":"待采集"}
  })
- const focused=observe.find(o=>o.id===selected)!
+ const focused=observe.find(o=>o.id===selected)??observe[0]
+ if(!focused)return <p>正在等待设备接入…</p>
  const max=Math.max(.1,...observe.map(n=>n.free??0))
  const ready=observe.filter(n=>n.free!==undefined).sort((a,b)=>b.free!-a.free!)
  const working=jobs.some(j=>active(j.state))||turns.some(t=>active(t.phase))||run?.mode==="running"
@@ -70,10 +75,10 @@ export function LiveStudio({center,send,busy,offline}:{center:Center;send:Send;b
  const rest=jobs.filter(j=>j.state!=="confirm"&&!related.some(t=>t.id===j.id))
  return <section className="live-studio" aria-label="实时智能体工作台">
    <div className="ls-left"><div className="ls-top"><strong><Radio/>实时智能体</strong><small>{offline?"连接中断":working?"正在协作":live.length+" 端在线"}</small>
-   <button aria-label="重新采集四端信息" disabled={locked||!enabled("fusion")||!!fusion&&active(fusion.state)} onClick={()=>send("run",{kind:"fusion",arg:""})}><RefreshCw/>采集</button></div>
+   <button aria-label="重新采集各设备信息" disabled={locked||!enabled("fusion")||!!fusion&&active(fusion.state)} onClick={()=>send("run",{kind:"fusion",arg:""})}><RefreshCw/>采集</button></div>
    <div className="ls-sky">
-     <div className="ls-nodes">{observe.map(({id,title,Icon,online,free,label})=>
-       <button key={id} aria-pressed={selected===id} onClick={()=>select(id)} data-up={online}>
+     <div className="ls-nodes" style={{gridTemplateColumns:"repeat("+observe.length+",minmax(0,1fr))"}}>{observe.map(({id,title,Icon,online,free,label})=>
+       <button key={id} aria-pressed={focused.id===id} onClick={()=>select(id)} data-up={online}>
          <Icon/><span>{title}</span><b>{free==null?label:free.toFixed(1)}</b>
          <i><span style={{width:(free??0)*100/max+"%"}}/></i>
        </button>)}</div>
@@ -84,16 +89,16 @@ export function LiveStudio({center,send,busy,offline}:{center:Center;send:Send;b
        })}</div>
      <div className="ls-merge"><Network/><div><b>信息融合 · 可用空间 GiB</b>
        <p>{offline?"恢复连接后更新，历史回执仍可查阅。":ready.length>1?
-         "已核实 "+ready.length+" 端，"+ready[0].title+"剩余空间最多。"+(ready.length<4?"缺失设备未参与比较。":""):
+         "已核实 "+ready.length+" 端，"+ready[0].title+"剩余空间最多。"+(ready.length<observe.length?"缺失设备未参与比较。":""):
          "点击采集以比较在线设备的可用空间（GiB）。"}</p>
-       {!enabled("phone")&&<small>在手机插件页开启「手机电量与空间」。</small>}
+       {visible.includes("phone")&&!enabled("phone")&&<small>在手机插件页开启「手机电量与空间」。</small>}
      </div></div>
    </div>
    {flow?<div className="ls-compose">
-    <textarea aria-label="给智能体下达任务" rows={2} maxLength={1200} placeholder="请检查四端空间，推荐实验数据存放位置…" value={draft} onChange={e=>setDraft(e.target.value)}
+    <textarea aria-label="给智能体下达任务" rows={2} maxLength={1200} placeholder="请检查各设备空间，推荐文件存放位置…" value={draft} onChange={e=>setDraft(e.target.value)}
       onKeyDown={e=>{if(e.key==="Enter"&&!e.shiftKey&&!e.nativeEvent.isComposing){e.preventDefault();submit()}}}/>
     <div><select aria-label="执行节点" value={target} onChange={e=>setTarget(e.target.value)}>{nodes.map(([id,title])=><option key={id} value={id} disabled={!live.includes(id)}>{title} · Pi</option>)}</select>
-     <button onClick={()=>setDraft("请联合分析四端实时可用空间，说明数据来源，推荐一台适合存放实验数据的设备。")}>联合巡检</button>
+     <button onClick={()=>setDraft("请联合分析各设备实时可用空间，说明数据来源，推荐一台适合存放文件的设备。")}>联合巡检</button>
      <button aria-label="发送任务" disabled={locked||!draft.trim()||!live.includes(target)} onClick={submit}><ArrowUp/></button></div>
    </div>:<p>在随身配对中开启对话与共享记忆后，可跨端接续任务。</p>}
    </div><div className="ls-right">

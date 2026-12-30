@@ -167,7 +167,7 @@ export function CompanionView({ runtime, characterSettings, theme, onThemeChange
   const engine = speech ? engines[speech.engine]?.split(" · ")[0] : null
   const subtitle = textOnly&&!busy?"下载可选的本地语音组件":push?(interruptible?"轻点停止 · 按住插话":runtime.phase==="asr"?"已松开 · 正在转写":runtime.phonePreparing||"松开发送 · 滑出取消"):mobile ? !isLive?"打开设备中心":!runtime.phoneVoice?"手机已配对":runtime.phonePreparing?runtime.phonePreparing:interruptible?"开口打断 · 轻点停止":listening?"轻点关闭麦克风":runtime.phone?.portable&&!runtime.phone.pcSpeech?"随身模式 · 连续对话":"轻点开始 · 自动接续" : connecting ? "正在准备语音服务" : interruptible ? "轻点停止" : sleeping ? "轻点唤醒" : [engine, speech && modes[speech.mode]].filter(Boolean).join("  ·  ") || "轻点开始 · 自动接续"
   const shared=runtime.center?.flow
-  const sites:Record<string,string>={pc:"电脑",phone:"手机",x3:"X3",vps:"VPS"}
+  const sites:Record<string,string>={pc:"电脑",phone:"手机",x3:"开发板",vps:"服务器"}
   const labels:Record<string,string>={queued:"已排队",running:"执行中",confirm:"待确认",failed:"失败",done:"已完成",partial:"部分完成",cancelled:"已取消"}
   const latestText = runtime.messages.at(-1)?.text
 
