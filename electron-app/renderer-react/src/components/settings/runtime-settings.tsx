@@ -135,9 +135,10 @@ export function RuntimeSettingsPanel({custom,onBuiltins}:{custom:{asr:string;tts
       setNotice({tone: "error", text: "未能切换，请检查引擎配置。"})
     } finally { setSaving(false) }
   }
-  const configurable = streamingTts && Boolean(backend?.localSpeech) && speech
-  const asrName = (streamingAsr ? (backend?.finalAsr ? "X-ASR + SenseVoice" : "本地 · X-ASR") : asrMode === "cloud" ? "云端 · MiMo" : "本地 · SenseVoice")
-  const ttsName = (configurable ? engines[configurable.engine] : streamingTts ? (backend?.localSpeech ? "本地 · MeloTTS" : "云端 · Qwen Audio") : ttsMode === "cloud" ? "云端 · MiMo" : "本地 · VoxCPM")
+  const cloud=backend?.profile==="cloud"||backend?.profile==="balanced"
+  const configurable = streamingTts && (cloud||Boolean(backend?.localSpeech)) && speech
+  const asrName = cloud?"配置识别 API":(streamingAsr ? (backend?.finalAsr ? "X-ASR + SenseVoice" : "本地 · X-ASR") : asrMode === "cloud" ? "云端 · MiMo" : "本地 · SenseVoice")
+  const ttsName = cloud?"配置合成 API":(configurable ? engines[configurable.engine] : streamingTts ? (backend?.localSpeech ? "本地 · MeloTTS" : "云端 · Qwen Audio") : ttsMode === "cloud" ? "云端 · MiMo" : "本地 · VoxCPM")
   useEffect(()=>{
     if(backend)onBuiltins({asr:asrName,tts:ttsName})
   },[backend,asrName,ttsName,onBuiltins])
@@ -157,7 +158,7 @@ export function RuntimeSettingsPanel({custom,onBuiltins}:{custom:{asr:string;tts
         <h3>声音与打断</h3>
         <div className="option-group">
           {([["engine", "合成引擎", engines], ["style", "语气", styles], ["mode", "对话方式", modes]] as const)
-            .filter(([key]) => !custom.tts || key === "mode")
+            .filter(([key]) => (!custom.tts&&!cloud) || key === "mode")
             .filter(([key]) => key !== "style" || ["cosy","doubao","qwen-live"].includes(configurable.engine))
             .map(([key, label, items]) => (
               <div className="option-row" key={key}>{label}
@@ -168,7 +169,7 @@ export function RuntimeSettingsPanel({custom,onBuiltins}:{custom:{asr:string;tts
                   <SelectContent>
                     {Object.entries(items).map(([id, name]) => {
                       const cloud = key === "engine" && ["doubao","qwen-live"].includes(id)
-                      if (cloud && !configurable.available.cloud) return null
+                      if (cloud && (!configurable.available.cloud || backend.profile==="local")) return null
                       const missing = key === "engine" && !configurable.available[id]
                       return <SelectItem key={id} value={id} disabled={missing}>
                         {name}{missing ? (cloud ? " · 缺少密钥" : " · 未安装") : ""}
@@ -182,7 +183,7 @@ export function RuntimeSettingsPanel({custom,onBuiltins}:{custom:{asr:string;tts
         <p className="pane-note">
           {configurable.mode === "auto" ? "插话时先降低音量，确认持续说话后再停止朗读。" :
            configurable.mode === "full" ? "检测到语音即打断，建议戴耳机使用。" : "回复时忽略麦克风输入，仍可手动打断。"}
-          {configurable.mode === "auto" && configurable.available.turn && "已安装本地话轮模型，可辅助区分附和和插话。"}
+          {configurable.mode === "auto" && backend.profile!=="cloud" && configurable.available.turn && "已安装本地话轮模型，可辅助区分附和和插话。"}
 
           {!custom.tts && configurable.engine === "pocket" && "蒸馏实验版，仅适合中文。"}
           {!custom.tts && configurable.engine === "cosy" && "本地实验模型，CPU 合成可能需要几十秒。追求低时延建议选 MeloTTS。"}
@@ -191,7 +192,7 @@ export function RuntimeSettingsPanel({custom,onBuiltins}:{custom:{asr:string;tts
       </>}
       <AudioControls />
       <details className="pane-details api-status"><summary><AudioLines/>运行配置<ChevronDown/></summary>
-      {!custom.tts && speech?.engine==="moss" && <p className="pane-note">短回复可能切换到 MeloTTS，音色会有差别。</p>}
+      {!cloud && !custom.tts && speech?.engine==="moss" && <p className="pane-note">短回复可能切换到 MeloTTS，音色会有差别。</p>}
       <div className="option-group">
         {rows.map(([label, value]) => (
           <div className="option-row" key={label}>{label}<span className="pane-value">{value}</span></div>
@@ -201,8 +202,7 @@ export function RuntimeSettingsPanel({custom,onBuiltins}:{custom:{asr:string;tts
         </span></div>
       </div>
       {streaming && <p className="pane-note">
-        {custom.asr?"已设置外部转写接口。":"语音在本机转写。"}对话文本与上下文会发送给当前对话模型。
-        {!custom.tts && streamingTts && !backend.localSpeech && "朗读文本会通过 OpenRouter 发送给 Qwen。"}
+        {cloud?"录音和朗读文本分别发给所配置的识别与合成服务。":custom.asr?"已设置外部转写接口。":"语音在本机转写。"}对话文本与上下文会发送给当前对话模型。
       </p>}
       </details>
       {notice ? (

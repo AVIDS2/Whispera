@@ -1,3 +1,4 @@
+import {DevicePicker} from "./device-picker"
 import {deviceCards} from "./devices"
 import {useRealtimeStore} from "@/lib/realtime-store"
 import { TaskCenter } from "./task-center"
@@ -34,23 +35,24 @@ export function useMesh(open: boolean, onControl: (kind: "resume" | "stop") => v
   return info
 }
 
-export function MeshPanel({ info,entry }: { entry?:{tab:string}; info: MeshInfo | null }) {
+export function MeshPanel({ info,entry,ask }: { ask:()=>void; entry?:{tab:string}; info: MeshInfo | null }) {
   const [error, setError] = useState("")
   const devices=deviceCards(info,useRealtimeStore().center)
   const online = info && !info.offline
   return <div className="mesh-panel">
-    <div className="mesh-grid" style={{gridTemplateColumns:"repeat("+devices.length+",minmax(0,1fr))"}}>{devices.map(({id,label,Icon,online:active}) => {
+    <DevicePicker ask={ask}/>
+    {devices.length>1&&<div className="mesh-grid" style={{gridTemplateColumns:"repeat("+devices.length+",minmax(0,1fr))"}}>{devices.map(({id,label,Icon,online:active}) => {
       return <div key={id} data-online={!!active}>
         <Icon/><strong>{label}</strong><span><i/>{active ? "在线" : "离线"}</span>
       </div>
-    })}</div>
+    })}</div>}
     <TaskCenter entry={entry}/>
     {online ? <>
       <p>{info.roles.includes("phone")&&(info.verified?"手机已核验 · ":"手机未核验 · ")}规划器{info.planner ? "在线" : "离线"} · {info.version}</p>
       {info.roles.includes("hub") && info.environment && <p>开发板 {info.environment.soc_c ?? "—"} °C · 可用 {info.environment.free_mb ?? "—"} MiB{info.environment.c3 && " · 传感器在线"}</p>}
       {info.goal && <p>{info.goal} · {info.phase}
         {!!info.count && <progress aria-label="已核验文件" max={info.count} value={info.checked ?? 0}/>}</p>}
-    </> : <p>点击「连接手机」，生成随身码或同一 Wi-Fi 直连码。</p>}
+    </> : null}
     {window.desktopApp?.phoneOpen && <button className="island-link" onClick={() => {
       setError("")
       void window.desktopApp?.phoneOpen?.().catch(() => setError("网关未就绪，请稍后再试。若仍失败，请检查安装和本机 19446 端口。"))

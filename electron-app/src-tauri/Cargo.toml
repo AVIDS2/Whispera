@@ -1,0 +1,22 @@
+[package]
+name = "qilo-desktop"
+version = "0.9.2"
+edition = "2021"
+publish = false
+
+[features]
+smoke = []
+
+[build-dependencies]
+tauri-build = {version="2",features=[]}
+
+[dependencies]
+tauri = {version="2",features=["tray-icon","custom-protocol"]}
+tauri-plugin-single-instance = "2"
+serde_json = "1"
+
+[profile.release]
+opt-level = "s"
+strip = true
+debug = false
+incremental = false

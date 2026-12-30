@@ -12,7 +12,7 @@ function componentManager(home,dialog,shell){
       mobile:ready("mobile-env/mobile.ready"),memory:ready("memory.enabled"),job,stage,result,external:!!process.env.JARVIS_DATA_ROOT&&!process.env.QILO_STORAGE}
   }
   function install(pkg){
-    if(job||control.read().pending||!["voice","memory","mobile"].includes(pkg))return
+    if(job||control.read().pending||!["voice","memory","mobile","cloud","turn","moss"].includes(pkg))return
     const script=path.join(home,"distribution","Optional.ps1")
     job=pkg;stage="packages";result=""
     const child=spawn(path.join(process.env.SystemRoot,"System32","WindowsPowerShell","v1.0","powershell.exe"),
@@ -42,7 +42,7 @@ function componentManager(home,dialog,shell){
         if(answer.response===1&&!job)await control.plan(dest)
       }
     }
-    if(op==="voice"||op==="memory"||op==="mobile")install(op)
+    if(["voice","memory","mobile","cloud","turn","moss"].includes(op))install(op)
     return info()
   }
 }

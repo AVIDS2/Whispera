@@ -4,6 +4,7 @@ import asyncio
 import logging
 import os
 import re
+from threading import Lock
 
 import numpy as np
 import requests
@@ -22,7 +23,9 @@ class StreamingRecognizer:
             if not files:
                 raise RuntimeError(f"Missing {name} in {root}. Run setup-streaming.ps1.")
             paths[name] = str(files[0])
-        self.engine = sherpa_onnx.OnlineRecognizer.from_transducer(
+        self.engine = None
+        self._lock = Lock()
+        self._online = lambda: sherpa_onnx.OnlineRecognizer.from_transducer(
             tokens=str(root / "tokens.txt"), num_threads=2, sample_rate=16000, feature_dim=80,
             enable_endpoint_detection=False, **paths,
         )
@@ -36,27 +39,50 @@ class StreamingRecognizer:
                 )
             except Exception as exc:
                 logging.getLogger(__name__).warning("Final ASR unavailable: %s", type(exc).__name__)
+        if self.final_engine is None:
+            self.online()
         self.is_warmed = False
+
+    def online(self):
+        with self._lock:
+            if self.engine is None:
+                self.engine = self._online()
+            return self.engine
 
     def warmup(self, force=False):
         cached = self.is_warmed and not force
         if not cached:
-            self.turn().finish([np.zeros(8000, dtype=np.float32)])
+            # Empty text is normal for silence. It must not prime the much
+            # larger online decoder just because the final pass heard nothing.
+            silence = np.zeros(8000, dtype=np.float32)
+            if self.final_engine is not None:
+                stream = self.final_engine.create_stream()
+                stream.accept_waveform(16000, silence)
+                self.final_engine.decode_stream(stream)
+            else:
+                self.turn().finish([silence])
             self.is_warmed = True
         return {"cached": cached}
 
     def turn(self):
-        return RecognitionTurn(self.engine, self.final_engine)
+        return RecognitionTurn(self.engine, self.final_engine, self.online)
 
 
 class RecognitionTurn:
-    def __init__(self, engine, final_engine=None):
+    def __init__(self, engine, final_engine=None, load_online=None):
         self.engine = engine
         self.final_engine = final_engine
-        self.stream = engine.create_stream()
+        self.load_online = load_online
+        self.stream = None
         self.cursor = 0
 
     def consume(self, frames):
+        # Short manual recordings go straight to the same final pass. Only
+        # allocate an online decoder for captions, long audio or a fallback.
+        if self.stream is None:
+            if self.engine is None:
+                self.engine = self.load_online()
+            self.stream = self.engine.create_stream()
         for frame in frames[self.cursor:]:
             self.stream.accept_waveform(16000, frame)
             self.cursor += 1
@@ -167,6 +193,10 @@ class LocalSpeech:
     def __init__(self):
         import sherpa_onnx as so
         root = Path(os.getenv("JARVIS_MELO_DIR") or Path(__file__).resolve().parents[2] / "jarvis/runtime/vits-melo-tts-zh_en")
+        # Sherpa accepts a missing dictionary and can silently skip Chinese words.
+        lexicon = root / "lexicon.txt"
+        if not lexicon.is_file() or not lexicon.stat().st_size:
+            raise RuntimeError("Missing MeloTTS lexicon.txt. Run setup-streaming.ps1 to repair the model.")
         config = so.OfflineTtsConfig(
             model=so.OfflineTtsModelConfig(
                 vits=so.OfflineTtsVitsModelConfig(
@@ -192,11 +222,9 @@ class LocalSpeech:
     def warmup(self, _options=None, force=False):
         cached = self.is_warmed and not force
         if not cached:
-            # Cache acoustics only. Playback always requires a byte-for-byte
-            # match with the complete clause emitted by this turn's model.
-            for clause in (*"0123456789","你好。","我查查。","我看看。","我查一下。","我看一下。","我来查。","我来看看。","我来查一下。","我核实一下。","我来核对。",
-                           "我来查查。","我来处理。","我去看看。","我去查查。","我核对一下。","我来统计。","我来算算。"):
-                list(self.stream_tts(clause))
+            # Prime once. Cache exact phrases as users encounter them instead
+            # of synthesizing dozens of guesses before opening the socket.
+            list(self.stream_tts("你好。"))
             self.is_warmed = True
         return {"cached": cached}
 

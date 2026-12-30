@@ -40,6 +40,17 @@ class AcousticTests(unittest.TestCase):
         self.assertFalse(self.g.duck)
         self.assertEqual(len(self.s.buffer), 4)
 
+    def test_fading_acknowledgement_with_lingering_vad(self):
+        for gain in [1, .9, .8, .4, .08, .05, 0, 0]:
+            self.s.push_chunk(self.frame*gain)
+        self.assertFalse(self.g.duck or self.s.interrupt or self.s.speaking)
+
+    def test_renewed_speech_preserves_quiet_onset(self):
+        for gain in [1, .9, .8, .4, .08, 1]:
+            self.s.push_chunk(self.frame*gain)
+        self.assertTrue(self.s.interrupt)
+        self.assertEqual(len(self.s.buffer), 6)
+
     def test_noisy_room_requires_more_evidence(self):
         self.g.noise = .008
         self.s.push_chunk(np.tile(self.frame, 5))

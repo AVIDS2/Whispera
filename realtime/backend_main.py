@@ -281,7 +281,15 @@ class RealtimeRuntime:
             )
         )
         if config.asr_mode == "cloud" and os.getenv("JARVIS_VOICE_PROFILE") == "streaming":
-            self.asr = api_speech("asr") or StreamingRecognizer()
+            if os.getenv("QILO_VOICE_MODE") == "local" and config.tts_enabled and config.tts_mode == "cloud":
+                # Independent CPU model loaders. Keep the same recognition and
+                # synthesis graphs, but overlap file reads and initialization.
+                with ThreadPoolExecutor(max_workers=1) as pool:
+                    loading = pool.submit(_build_tts_service, config)
+                    self.asr = StreamingRecognizer()
+                    self.tts, self.tts_error = loading.result()
+            else:
+                self.asr = api_speech("asr") or StreamingRecognizer()
         elif config.asr_mode == "cloud":
             self.asr = MimoAsrService(
                 MimoAsrRuntimeConfig(
@@ -301,7 +309,8 @@ class RealtimeRuntime:
                 )
             )
         self.tts_requested = bool(config.tts_enabled)
-        self.tts, self.tts_error = _build_tts_service(config)
+        if not hasattr(self, "tts"):
+            self.tts, self.tts_error = _build_tts_service(config)
         self.timings = TurnTimingRecorder(config.timing_log_path)
         self.echo_cancellation_status: dict[str, Any] = {
             "enabled": config.echo_cancellation_enabled,
@@ -322,6 +331,10 @@ class RealtimeRuntime:
         # queues. It never writes to a socket or touches the audio pipeline.
         self.realtime_connections: dict[str, asyncio.Queue[Any]] = {}
         self.judge_owner = None
+        self.voice_users = set()
+        self.voice_timer = None
+        self.voice_loading = {}
+        self.voice_idle_seconds = 180
         self.wake_word: WakeWordDetector | None = None
         self.wake_word_error: str | None = None
         if config.wake_word_enabled:
@@ -348,6 +361,80 @@ class RealtimeRuntime:
         logger.info("[MEMORY-BOOT] enabled=%s available=%s last_error=%s",
                     self.memory.config.enabled, self.memory.available,
                     self.memory._last_error)
+
+    def use_voice(self, owner, active):
+        """Track microphone streams and in-flight work, not idle WebSockets."""
+        if self.voice_timer:
+            self.voice_timer.cancel()
+            self.voice_timer = None
+        if active:
+            self.voice_users.add(owner)
+        else:
+            self.voice_users.discard(owner)
+        if not self.voice_users:
+            self.voice_timer = asyncio.get_running_loop().call_later(
+                self.voice_idle_seconds, self.release_idle)
+
+    def release_idle(self):
+        if self.voice_users or self.voice_loading:
+            return
+        # Only release native ONNX sessions. Keep the short-reply PCM cache,
+        # websocket, session history, wake word and remote adapters intact.
+        if isinstance(self.asr, StreamingRecognizer):
+            self.asr.engine = self.asr.final_engine = None
+            self.asr.is_warmed = False
+        if isinstance(self.tts, LocalSpeech):
+            self.tts.engine = None
+            self.tts.is_warmed = False
+
+    def prepare_voice(self, recognition=True):
+        # Coalesce concurrent wakeups. Synthesis may warm during recording
+        # and inference but must never delay the final transcript.
+        def done(key, task):
+            self.voice_loading.pop(key, None)
+            self.use_voice(None, False)
+            if not task.cancelled() and task.exception():
+                logger.warning("Could not restore %s (%s)", key, type(task.exception()).__name__)
+
+        async def restore(key):
+            if key == "asr":
+                self.asr = await asyncio.to_thread(StreamingRecognizer)
+            else:
+                fresh = await asyncio.get_running_loop().run_in_executor(self.tts_executor, LocalSpeech)
+                fresh._short_audio = self.tts._short_audio
+                self.tts = fresh
+
+        need_asr = (recognition and isinstance(self.asr, StreamingRecognizer)
+                    and self.asr.engine is None and self.asr.final_engine is None)
+        need_tts = isinstance(self.tts, LocalSpeech) and self.tts.engine is None
+        for key, needed in (("asr", need_asr), ("tts", need_tts)):
+            if needed and key not in self.voice_loading:
+                task = self.voice_loading[key] = asyncio.create_task(restore(key))
+                task.add_done_callback(lambda task, key=key: done(key, task))
+
+    async def resume_voice(self, kind=None):
+        self.prepare_voice(kind != "tts")
+        wait = [asyncio.shield(t) for k,t in self.voice_loading.items() if kind is None or k == kind]
+        if wait:
+            await asyncio.gather(*wait)
+
+    async def prepare_continuous(self):
+        await self.resume_voice("asr")
+        if isinstance(self.asr, StreamingRecognizer) and self.asr.engine is None:
+            await asyncio.to_thread(self.asr.online)
+
+    def prefetch_online(self):
+        if "online" in self.voice_loading or not isinstance(self.asr, StreamingRecognizer):
+            return
+        async def preload():
+            try:
+                await self.prepare_continuous()
+            except Exception as exc:
+                logger.warning("Online ASR prefetch failed (%s)", type(exc).__name__)
+            finally:
+                self.voice_loading.pop("online", None)
+                self.use_voice(None, False)
+        self.voice_loading["online"] = asyncio.create_task(preload())
 
     @property
     def tts_enabled(self) -> bool:
@@ -538,7 +625,7 @@ def create_app(config: RealtimeAppConfig | None = None):
         upstream_ok = True
         error_message = None
         try:
-            models = runtime.llm.list_models()
+            models = [config.llm_model] if os.getenv("QILO_VOICE_MODE") and config.llm_model else runtime.llm.list_models()
         except Exception as exc:
             # Remote OpenAI-compatible endpoints often don't expose /v1/models,
             # or require scopes that chat completions don't. When the user has
@@ -575,6 +662,13 @@ def create_app(config: RealtimeAppConfig | None = None):
             "asr_model_path": config.asr_model_path,
             "asr_device": config.asr_device,
             "asr_warmed": runtime.asr.is_warmed,
+            "voice_active": bool(runtime.voice_users),
+            "connections": len(runtime.realtime_connections),
+            "profile": os.getenv("QILO_VOICE_MODE","custom"),
+            "turn_ready": bool(runtime.judge_owner and runtime.judge_owner.judge.ready.is_set()),
+            "local_asr_loaded": isinstance(runtime.asr, StreamingRecognizer) and (
+                runtime.asr.engine is not None or runtime.asr.final_engine is not None),
+            "local_tts_loaded": isinstance(runtime.tts, LocalSpeech) and runtime.tts.engine is not None,
             "streaming_asr": isinstance(runtime.asr, StreamingRecognizer),
             "final_asr": "SenseVoice" if getattr(runtime.asr, "final_engine", None) is not None else None,
             "vad_path": config.vad_path,
@@ -666,10 +760,26 @@ def create_app(config: RealtimeAppConfig | None = None):
 
     @app.post("/warmup")
     async def warmup(payload: dict[str, Any] | None = None):
+        lease = object()
+        runtime.use_voice(lease, True)
+        try:
+            await runtime.resume_voice()
+            return await warm_models(payload)
+        finally:
+            runtime.use_voice(lease, False)
+
+    async def warm_models(payload):
         request = payload or {}
         force = bool(request.get("force", False))
         started_at = perf_counter()
         tts_options = _build_tts_options(request)
+        # The microphone and recognizer needn't wait for the optional voice
+        # process. Its existing synthesis lease still waits for the selected voice.
+        engine = preferences()[0]
+        optional = isinstance(runtime.tts, LocalSpeech) and engine in LOCAL_ENGINES
+        background = optional and not force and request.get("background_voice") is True
+        if background:
+            local_voice.prime(engine)
         asr_result = await asyncio.to_thread(runtime.asr.warmup, force)
         tts_result: dict[str, Any] = {}
         if runtime.tts is not None:
@@ -677,8 +787,9 @@ def create_app(config: RealtimeAppConfig | None = None):
             tts_result = await loop.run_in_executor(
                 runtime.tts_executor, runtime.tts.warmup, tts_options, force
             )
-            engine = preferences()[0]
-            if isinstance(runtime.tts, LocalSpeech) and engine in LOCAL_ENGINES:
+            if background:
+                tts_result["local_voice_requested"] = engine
+            elif optional:
                 try:
                     await local_voice.warm(engine)
                     tts_result["local_voice"] = engine
@@ -726,16 +837,22 @@ def create_app(config: RealtimeAppConfig | None = None):
             ),
         )
         overlap = vad_session.overlap = OverlapGate(preferences()[2])
+        continuous = websocket.query_params.get("capture") != "hold"
         def ensure_judge():
             # A text-only connection cannot supply a time-aligned playback
             # reference. Reserve the CPU controller for a playback client.
-            if (isinstance(runtime.tts, (LocalSpeech, ApiSpeech)) and runtime.judge_owner is None
+            if (continuous and isinstance(runtime.tts, (LocalSpeech, ApiSpeech)) and runtime.judge_owner is None
                     and overlap.mode == "auto" and overlap.judge is None):
                 overlap.judge = create_judge()
                 if overlap.judge is not None:
                     runtime.judge_owner = overlap
 
         warm_task = None
+        memory_touch = float("-inf")
+
+        async def touch_memory():
+            with contextlib.suppress(Exception):
+                await asyncio.to_thread(runtime.llm.warm_memory)
 
         async def warm_session(sid):
             try:
@@ -745,7 +862,8 @@ def create_app(config: RealtimeAppConfig | None = None):
 
         recognition = None
         partial = ""
-        detector = await PauseDetector.create() if _bool_flag(os.getenv("MINIMIND_SMART_TURN"), config.asr_mode == "cloud") else None
+        smart = _bool_flag(os.getenv("MINIMIND_SMART_TURN"), config.asr_mode == "cloud")
+        detector = await PauseDetector.create() if continuous and smart else None
         echo_canceller, echo_cancellation_error = create_echo_canceller(
             EchoCancellationConfig(
                 enabled=config.echo_cancellation_enabled,
@@ -810,8 +928,10 @@ def create_app(config: RealtimeAppConfig | None = None):
 
         def track_active_task(task: asyncio.Task) -> asyncio.Task:
             """Wake the websocket loop so queued proactive speech can drain."""
+            runtime.use_voice(task, True)
 
             def on_done(_completed: asyncio.Task) -> None:
+                runtime.use_voice(_completed, False)
                 if not websocket.client_state.name == "DISCONNECTED":
                     queue.put_nowait({"type": "assistant.proactive.drain"})
 
@@ -861,6 +981,8 @@ def create_app(config: RealtimeAppConfig | None = None):
             engine, style, overlap.mode = preferences()
             if not isinstance(runtime.tts, LocalSpeech):
                 engine = "default"
+            if engine in LOCAL_ENGINES:
+                local_voice.prime(engine)
             live_text = asyncio.Queue() if engine not in ("default", "melo") else None
             live_stream = speech(engine, style, live_text) if live_text is not None else None
             first_packet = None
@@ -938,6 +1060,7 @@ def create_app(config: RealtimeAppConfig | None = None):
             async def run_tts_worker() -> None:
                 if runtime.tts is None:
                     return
+                await runtime.resume_voice("tts")
                 loop = asyncio.get_running_loop()
                 live = live_stream is not None
                 if live:
@@ -1575,6 +1698,8 @@ def create_app(config: RealtimeAppConfig | None = None):
                 "echo_cancellation": runtime.echo_cancellation_status,
                 "supported_client_messages": [
                     "session.start",
+                    "capture.mode",
+                    "capture.prepare",
                     "text.input",
                     "tts.configure",
                     "logging.configure",
@@ -1591,15 +1716,28 @@ def create_app(config: RealtimeAppConfig | None = None):
 
         receiver_task = asyncio.create_task(receiver())
         try:
+            runtime.use_voice(queue, continuous)
+            if continuous:
+                await runtime.prepare_continuous()
             while True:
                 message = await queue.get()
 
                 if isinstance(message, (bytes, bytearray)):
+                    if not continuous:
+                        continue
                     if active_task is not None and active_task.done():
                         active_task = None
                     was_speaking = vad_session.speaking
                     was_ducked = overlap.duck
                     status = push_audio(bytes(message))
+                    # A live microphone is an active client, even during pauses.
+                    # Renew in the background before Mem0's five-minute idle timeout.
+                    if (status != "sleeping" and isinstance(runtime.asr, StreamingRecognizer)
+                            and not session_id.startswith("jarvis-sync-")
+                            and perf_counter()-memory_touch > 180
+                            and (warm_task is None or warm_task.done())):
+                        memory_touch = perf_counter()
+                        warm_task = asyncio.create_task(touch_memory())
                     if was_ducked != overlap.duck:
                         await send_json({"type": "playback.duck", "active": overlap.duck})
                     if status in ("sleeping", "wake_word") and recognition:
@@ -1693,6 +1831,46 @@ def create_app(config: RealtimeAppConfig | None = None):
 
                 message_type = str(message.get("type") or "").strip()
 
+                if message_type == "capture.mode":
+                    mode = message.get("mode")
+                    if mode not in ("continuous", "hold") or continuous == (mode == "continuous"):
+                        continue
+                    continuous = mode == "continuous"
+                    runtime.use_voice(queue, continuous)
+                    if continuous:
+                        ensure_judge()
+                        await runtime.prepare_continuous()
+                        if smart:
+                            detector = await PauseDetector.create()
+                    else:
+                        if recognition:
+                            recognition.discard()
+                            recognition = None
+                        partial = ""
+                        generating = vad_session.generating
+                        vad_session.reset()
+                        vad_session.generating = generating
+                        if overlap.judge:
+                            if runtime.judge_owner is overlap:
+                                runtime.judge_owner = None
+                            await overlap.judge.close()
+                            overlap.judge = None
+                        if detector:
+                            await detector.close()
+                            detector = None
+                    continue
+
+                if message_type == "capture.prepare":
+                    if not continuous:
+                        runtime.use_voice(None, False)
+                        runtime.prepare_voice()
+                        engine = preferences()[0]
+                        if isinstance(runtime.tts, LocalSpeech) and engine in LOCAL_ENGINES:
+                            local_voice.prime(engine)
+                        if message.get("long") is True:
+                            runtime.prefetch_online()
+                    continue
+
                 if message_type == "audio.hold":
                     try:
                         encoded = message.get("pcm", "")
@@ -1713,6 +1891,7 @@ def create_app(config: RealtimeAppConfig | None = None):
                         continue
                     interrupt_event.clear()
                     vad_session.interrupt = False
+                    await runtime.resume_voice("asr")
                     pending = PendingTranscript(runtime.asr) if isinstance(runtime.asr, StreamingRecognizer) else None
                     active_task = track_active_task(asyncio.create_task(
                         run_audio_turn(samples, recognition_turn=pending, tts_options=session_tts_options)))
@@ -1786,6 +1965,7 @@ def create_app(config: RealtimeAppConfig | None = None):
                         turn_capture.set_session_id(requested)
                         runtime.realtime_connections[session_id] = queue
                     if isinstance(runtime.asr, StreamingRecognizer) and (warm_task is None or warm_task.done()):
+                        memory_touch = perf_counter()
                         warm_task = asyncio.create_task(warm_session(session_id))
                     session_tts_options = _build_tts_options(message, session_tts_options)
                     turn_capture.set_enabled(_bool_flag(message.get("logging_enabled"), config.debug_turns))
@@ -1935,6 +2115,7 @@ def create_app(config: RealtimeAppConfig | None = None):
                 await send_json({"type": "error", "message": f"unsupported message type: {message_type}"})
                 continue
         finally:
+            runtime.use_voice(queue, False)
             if runtime.realtime_connections.get(session_id) is queue:
                 runtime.realtime_connections.pop(session_id, None)
             interrupt_event.set()

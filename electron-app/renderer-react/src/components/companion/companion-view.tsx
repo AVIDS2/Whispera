@@ -124,8 +124,25 @@ export function CompanionView({ runtime, characterSettings, theme, onThemeChange
   const textOnly=!!runtime.backend.textOnly
   const canHold=!mobile?!textOnly:!!(runtime.phone?.portable&&runtime.phoneVoice&&isLive&&!runtime.phone.pcSpeech)
   const push=holdMode&&canHold
+  const warmTimer=useRef<number|undefined>(undefined)
+  useEffect(()=>()=>window.clearTimeout(warmTimer.current),[])
+  function anticipateVoice(){
+    if(mobile||textOnly||connecting||busy)return
+    if(push)realtimeStore.prepareHold()
+    if(runtime.backend.profile==="local"&&runtime.connection==="offline"){
+      window.clearTimeout(warmTimer.current)
+      warmTimer.current=window.setTimeout(()=>{
+        if(!document.hidden)void window.desktopApp?.startVoiceServices?.({preloadOnly:true}).catch(()=>{})
+      },420)
+    }
+  }
   useEffect(()=>{
     if(mobile&&push)native("ptt","warm")
+    if(!mobile&&push){
+      const prepare=()=>{if(!document.hidden)realtimeStore.prepareHold()}
+      document.addEventListener("visibilitychange",prepare)
+      return ()=>document.removeEventListener("visibilitychange",prepare)
+    }
   },[push])
   function chooseMode(value:boolean){
     if(!canHold||working||connecting||value===push)return
@@ -164,8 +181,8 @@ export function CompanionView({ runtime, characterSettings, theme, onThemeChange
   },[panel])
   const primary = textOnly&&!busy?"开启语音":holding ? abandon?"松开取消":runtime.micReady?"松开发送":"正在准备" : push&&!busy&&!runtime.phonePreparing?"按住说话":runtime.phonePreparing ? "正在准备语音" : mobile && !isLive ? unpaired?"扫码配对":runtime.mobileLabel??"设备管理" : mobile && !runtime.phoneVoice ? "跨端设备" : runtime.interrupting ? "正在停止" : connecting ? "正在连接" : speaking ? "正在朗读" : thinking ? (runtime.phase === "asr" ? "正在识别" : "正在思考") : sleeping ? "唤醒栖络" : listening ? "正在聆听" : "连续对话"
   const voiceLabel = push?primary:interruptible ? "停止回应" : listening ? "进入待机" : primary
-  const engine = speech ? engines[speech.engine]?.split(" · ")[0] : null
-  const subtitle = textOnly&&!busy?"下载可选的本地语音组件":push?(interruptible?"轻点停止 · 按住插话":runtime.phase==="asr"?"已松开 · 正在转写":runtime.phonePreparing||"松开发送 · 滑出取消"):mobile ? !isLive?"打开设备中心":!runtime.phoneVoice?"手机已配对":runtime.phonePreparing?runtime.phonePreparing:interruptible?"开口打断 · 轻点停止":listening?"轻点关闭麦克风":runtime.phone?.portable&&!runtime.phone.pcSpeech?"随身模式 · 连续对话":"轻点开始 · 自动接续" : connecting ? "正在准备语音服务" : interruptible ? "轻点停止" : sleeping ? "轻点唤醒" : [engine, speech && modes[speech.mode]].filter(Boolean).join("  ·  ") || "轻点开始 · 自动接续"
+  const engine = runtime.backend.profile==="cloud"?"轻量云端":runtime.backend.profile==="balanced"?"均衡":speech ? engines[speech.engine]?.split(" · ")[0] : null
+  const subtitle = textOnly&&!busy?"选择运行模式和语音接口":push?(interruptible?"轻点停止 · 按住插话":runtime.phase==="asr"?"已松开 · 正在转写":runtime.phonePreparing||"松开发送 · 滑出取消"):mobile ? !isLive?"打开设备中心":!runtime.phoneVoice?"手机已配对":runtime.phonePreparing?runtime.phonePreparing:interruptible?"开口打断 · 轻点停止":listening?"轻点关闭麦克风":runtime.phone?.portable&&!runtime.phone.pcSpeech?"随身模式 · 连续对话":"轻点开始 · 自动接续" : connecting ? "正在准备语音服务" : interruptible ? "轻点停止" : sleeping ? "轻点唤醒" : [engine, speech && modes[speech.mode]].filter(Boolean).join("  ·  ") || "轻点开始 · 自动接续"
   const shared=runtime.center?.flow
   const sites:Record<string,string>={pc:"电脑",phone:"手机",x3:"开发板",vps:"服务器"}
   const labels:Record<string,string>={queued:"已排队",running:"执行中",confirm:"待确认",failed:"失败",done:"已完成",partial:"部分完成",cancelled:"已取消"}
@@ -235,7 +252,7 @@ export function CompanionView({ runtime, characterSettings, theme, onThemeChange
     if(mobile&&runtime.phonePreparing){native("mic");return}
     if(mobile&&(!isLive||!runtime.phoneVoice)){toggle("devices");return}
     if (interruptible) { realtimeStore.interrupt(); return }
-    if(textOnly){openSettings("storage");return}
+    if(textOnly){openSettings("runtime");return}
     void act(async () => {
       if (listening) { await realtimeStore.setSleeping(true); return }
       if (!isLive || !runtime.micReady) await realtimeStore.connect(true)
@@ -273,7 +290,12 @@ export function CompanionView({ runtime, characterSettings, theme, onThemeChange
     }, "无法保存对话方式。")
   }
 
-  return <div className={mobile?"companion-shell handset":"companion-shell"} data-panel={panel ?? "closed"} data-phase={phase} data-capture={holding?(abandon?"cancel":"record"):"idle"}>
+  // Only the empty home screen can safely be reconstructed from saved settings.
+  const home = (!panel && !mounted) || (textOnly && panel === "chat")
+  const canPark = !mobile && !workspace && !settings && home && !input && !holding && !runtime.sharedDevice &&
+    !working && !issue && !busy && !sleeping && !runtime.micReady && !runtime.error &&
+    runtime.connection === "offline" && runtime.messages.length === 0
+  return <div data-parkable={canPark?"yes":"no"} className={mobile?"companion-shell handset":"companion-shell"} data-panel={panel ?? "closed"} data-phase={phase} data-capture={holding?(abandon?"cancel":"record"):"idle"}>
     <header className="shell-header app-drag-region">
       <div className="shell-brand"><JarvisLogo/><strong>{mobile?"栖络":"栖络 Qilo"}</strong></div>
       {mobile&&<button className="mesh-indicator" aria-expanded={panel==="devices"} onClick={()=>toggle("devices")}>
@@ -283,9 +305,8 @@ export function CompanionView({ runtime, characterSettings, theme, onThemeChange
         if(runtime.backend.needsMobile){openSettings("storage");return}
         void window.desktopApp?.phoneOpen?.().catch(()=>setIssue("设备中心正在启动，请稍后重试。"))
       }}><QrCode/>连接手机</button>}
-      {!mobile&&!mesh&&window.desktopApp?.kernel&&<button className="mesh-indicator app-no-drag" aria-expanded={panel==="devices"} aria-label="跨端设备" onClick={()=>toggle("devices")}>工作台<ChevronRight/></button>}
-      {mesh && <button className="mesh-indicator app-no-drag" aria-expanded={panel === "devices"} aria-label="跨端设备" title={mesh.notice || "跨端设备"}
-        onClick={() => toggle("devices")}><i data-online={!mesh.offline && mesh.online > 0}/>{mesh.offline ? "跨端离线" : mesh.online+"/"+mesh.total+" 在线"}{mesh.notice && <span className="mesh-notice">{mesh.notice}</span>}<ChevronRight/></button>}
+      {!mobile && <button className="mesh-indicator app-no-drag" aria-expanded={panel === "devices"} aria-label="跨端设备" title={mesh?.notice || "跨端设备"}
+        onClick={() => toggle("devices")}><i data-online={!!mesh && !mesh.offline && mesh.online > 0}/>{!mesh || mesh.offline ? "设备管理" : "设备管理"}{mesh?.notice && <span className="mesh-notice">{mesh.notice}</span>}<ChevronRight/></button>}
       <nav className="shell-tools app-no-drag" aria-label="工作区">
         {!mobile&&<button className="workspace-toggle" title="切换工作台" aria-label="工作台视图" aria-pressed={workspace} onClick={()=>{
           localStorage.setItem("jarvis.workspace",workspace?"off":"on");setWorkspace(!workspace)
@@ -333,7 +354,10 @@ export function CompanionView({ runtime, characterSettings, theme, onThemeChange
             {lastPanel === "quick" && <button onClick={() => openSettings("runtime")} title="模型与语音" aria-label="模型与语音"><Settings2/></button>}
             <button onClick={() => show(null)} title="收起" aria-label="收起面板"><X/></button>
           </div>
-          {mounted && lastPanel === "devices" && (mobile?<PhonePanel/>:<MeshPanel info={mesh} entry={entry}/>)}
+          {mounted && lastPanel === "devices" && (mobile?<PhonePanel/>:<MeshPanel info={mesh} entry={entry} ask={()=>{
+            setInput(value=>value||"请调用 device_resources 实时比较我添加的设备。我要存放 5 GiB 的资料，哪台磁盘空间更合适？列出数据和理由，不移动文件。")
+            show("chat")
+          }}/>)}
           {mounted && lastPanel === "quick" && <div className="island-quick">
             {speech && <div className="mode-picker" role="group" aria-label="对话方式" data-mode={speech.mode}>
               {Object.entries(modes).map(([key,label]) => <button key={key} disabled={working || connecting} onClick={() => changeMode(key)} aria-pressed={speech.mode === key}>{label}</button>)}
@@ -423,6 +447,7 @@ export function CompanionView({ runtime, characterSettings, theme, onThemeChange
         visit={page=>{show("devices");window.requestAnimationFrame(()=>window.dispatchEvent(new CustomEvent("jarvis-visit",{detail:page})))}}/>
       <div className="island-bar">
         <button className="voice-main" data-hold={push} data-pressed={holding} data-cancel={abandon}
+          onPointerEnter={anticipateVoice} onPointerLeave={()=>window.clearTimeout(warmTimer.current)}
           disabled={!push&&(connecting || runtime.interrupting || (!interruptible && working))}
           onPointerDown={e=>{if(push&&e.button===0&&e.isPrimary){e.currentTarget.setPointerCapture(e.pointerId);startHold()}}}
           onPointerMove={e=>{if(pressed.current&&e.isPrimary){const b=e.currentTarget.getBoundingClientRect();setAbandon(e.clientX<b.left||e.clientX>b.right||e.clientY<b.top||e.clientY>b.bottom)}}}

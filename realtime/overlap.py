@@ -138,6 +138,11 @@ class OverlapGate:
         self.duck = frames >= 2
         assisted = self.judge is not None and self.playing
         required = 7 if noisy else (6 if assisted else 4)
+        # Without the neural judge, a fading syllable can still carry a
+        # near-1.0 Silero score. Keep its onset, but wait for renewed energy
+        # before taking the floor. Strong sustained speech keeps the fast path.
+        if not assisted and not noisy and (probability < .95 or level < .55*self.peak):
+            required = 6
         # Only allow the neural model to adjust timing AFTER acoustic,
         # echo and level checks. A model trained on English must never
         # suppress a sustained Chinese interruption indefinitely.
@@ -159,7 +164,7 @@ class OverlapGate:
             return []
         # Short, falling syllables can retain a high VAD score for several
         # frames after the speaker stops. Do not take the floor on that tail.
-        if assisted and frames < 10 and level < .20*self.peak:
+        if frames < 10 and level < .20*self.peak:
             self.duck = False
             return []
         if stop >= .85 and frames == required:

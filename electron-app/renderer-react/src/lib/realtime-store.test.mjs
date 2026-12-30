@@ -177,6 +177,21 @@ test("paired snapshots merge by turn, never replay voice, and forget old pages",
   assert.equal(store.getSnapshot().messages.length,0)
 })
 
+test("muting releases continuous recognition and preparing a hold never reopens the mic",async()=>{
+  const saved=store.ws
+  const messages=[]
+  store.ws={readyState:WebSocket.OPEN,send:data=>messages.push(JSON.parse(data))}
+  try{
+    store.update({micReady:true})
+    store.prepareHold()
+    assert.equal(messages.length,0)
+    await store.muteMicrophone()
+    store.prepareHold()
+    assert.deepEqual(messages,[{type:"capture.mode",mode:"hold"},{type:"capture.prepare"}])
+    assert.equal(store.getSnapshot().micReady,false)
+  }finally{store.ws=saved}
+})
+
 test("typed desktop turns use the active session immediately while voice is offline", () => {
   const original=store.ws, ipc=[]
   const desktop=window.desktopApp
@@ -202,4 +217,15 @@ test("typed desktop turns use the active session immediately while voice is offl
     store.ws=original
     window.desktopApp=desktop
   }
+})
+
+test("mobile recovery clears only transient link failures", () => {
+  const online={type:"state",cloud:true,portable:true}
+  store.phoneEvent({type:"error",text:"lost",linkError:true})
+  assert.equal(store.getSnapshot().error,"lost")
+  store.phoneEvent(online)
+  assert.equal(store.getSnapshot().error,"")
+  store.phoneEvent({type:"error",text:"model"})
+  store.phoneEvent(online)
+  assert.equal(store.getSnapshot().error,"model")
 })

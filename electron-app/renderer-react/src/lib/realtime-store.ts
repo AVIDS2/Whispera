@@ -28,6 +28,8 @@ export type JarvisSession = {
 }
 
 export type BackendConfig = {
+  profile?:string
+  missing?:string[]
   textOnly?: boolean
   needsMobile?:boolean
   httpBase: string
@@ -48,7 +50,7 @@ export type PhoneState = {
   page?:Flow
   kernel?:import("@/components/companion/task-center").Center
   lan?:boolean;pcSpeech?:boolean;portable?:boolean;cloud?:boolean;desktop?:boolean;desktopVoice?:boolean;board?:boolean
-  type: string; text?: string; active?:boolean; voice?:boolean; planner:boolean
+  type: string; text?: string; active?:boolean; voice?:boolean; linkError?:boolean; planner:boolean
   devices: {role:string;name:string;online:boolean}[]
   environment: {soc_c?:number;free_mb?:number;shared:boolean;c3:boolean;activity:boolean}
   tasks: {name:string;state:string;witnessed:boolean;result?:unknown}[]
@@ -395,6 +397,7 @@ class RealtimeStore {
 
   private paint=0
   private phoneSignature=""
+  private linkError=""
   private update(patch: Partial<RuntimeState>) {
     const fields=Object.keys(patch) as (keyof RuntimeState)[]
     if(fields.every(key=>Object.is(this.state[key],patch[key])))return
@@ -618,6 +621,25 @@ class RealtimeStore {
     })
   }
 
+  async voiceProfile(op:string){
+    const desktop=window.desktopApp
+    if(!desktop?.components)return
+    if(op.startsWith("mode:")){
+      if(this.state.connection==="connecting"||this.state.micReady||this.responseActive||this.heldAudio||
+         this.playbackSources.size||this.state.phase==="asr")throw Error("请先关麦并等当前回复结束")
+      if(this.ws){
+        await this.closeSocketForSession()
+        this.update({connection:"offline",phase:"idle",serviceReady:false,micReady:false})
+      }
+    }
+    const info=await desktop.components(op)
+    if(info&&!info.job){
+      const backend=await desktop.getBackendConfig?.()
+      if(backend)this.update({backend:mergeBackend(backend)})
+    }
+    return info
+  }
+
   private async closeSocketForSession() {
     const socket = this.ws
     if (!socket) return
@@ -677,6 +699,11 @@ class RealtimeStore {
   private phoneEvent = (event: PhoneState) => {
     const text=event.text ?? ""
     const idle=this.state.micReady?"listening":"idle"
+    if(event.type==="error")this.linkError=event.linkError?text:""
+    if(event.type==="state"&&event.cloud&&this.linkError){
+      if(this.state.error===this.linkError)this.update({error:""})
+      this.linkError=""
+    }
     switch(event.type){
       case "connecting": this.update({mobileLabel:"正在连接",phoneVoice:event.voice,connection:"connecting"});break
       case "pair.retry": this.update({mobileLabel:"配对未完成",connection:"offline",serviceReady:false});break
@@ -838,6 +865,8 @@ class RealtimeStore {
 
   async muteMicrophone() {
     if(mobile){if(this.state.micReady)native("mic");return}
+    if(this.ws?.readyState===WebSocket.OPEN && !this.heldAudio)
+      this.ws.send(JSON.stringify({type:"capture.mode",mode:"hold"}))
     await this.releaseMicrophone()
     this.update({ micReady: false })
   }
@@ -863,6 +892,7 @@ class RealtimeStore {
     this.heldAudio=hold
     this.holdStarting=true
     try{
+      this.prepareHold()
       const mic=this.ensureMicrophone().then(async()=>{
         if(hold.released)await this.muteMicrophone()
       })
@@ -920,6 +950,8 @@ class RealtimeStore {
         const hold=this.heldAudio
         if(!hold.released&&hold.size<=640000){
           hold.frames.push(buffer.slice(0))
+          if(hold.size<256000&&hold.size+buffer.byteLength>=256000&&this.ws?.readyState===WebSocket.OPEN)
+            this.ws.send(JSON.stringify({type:"capture.prepare",long:true}))
           hold.size+=buffer.byteLength
           const pcm=new Int16Array(buffer)
           let energy=0
@@ -959,6 +991,11 @@ class RealtimeStore {
     this.update({ micReady: true })
   }
 
+  prepareHold(){
+    if(!mobile && this.ws?.readyState===WebSocket.OPEN && !this.state.micReady)
+      this.ws.send(JSON.stringify({type:"capture.prepare"}))
+  }
+
   async connect(withMicrophone = true) {
     if(mobile){
       if(!this.state.phoneVoice||!this.state.serviceReady)throw Error("pair")
@@ -967,12 +1004,15 @@ class RealtimeStore {
     }
     await this.bootstrap()
     if(this.state.backend.textOnly){
-      if(withMicrophone)throw Error("请在存储设置下载语音组件")
+      if(withMicrophone)throw Error("请在设置的「模型与语音」中完成语音配置")
       this.update({connection:"live",serviceReady:true,phase:"idle"})
       return
     }
     if (this.ws?.readyState === WebSocket.OPEN) {
-      if (withMicrophone) await this.ensureMicrophone()
+      if (withMicrophone) {
+        await this.ensureMicrophone()
+        this.ws.send(JSON.stringify({type:"capture.mode",mode:"continuous"}))
+      }
       if (!this.responseActive) {
         this.update({
           connection: "live",
@@ -1007,7 +1047,9 @@ class RealtimeStore {
           reject(error)
         }
       })
-      const openedSocket = new WebSocket(this.state.backend.wsUrl)
+      const url = new URL(this.state.backend.wsUrl)
+      if(!withMicrophone)url.searchParams.set("capture","hold")
+      const openedSocket = new WebSocket(url.href)
       socket = openedSocket
       this.ws = openedSocket
       openedSocket.binaryType = "arraybuffer"
@@ -1016,7 +1058,7 @@ class RealtimeStore {
         openedSocket.send(JSON.stringify({
           type: "session.start",
           client: "electron-react-shell",
-          playback_feedback: true,
+          playback_feedback: withMicrophone,
           session_id: this.route || this.ensureSessionId(),
           tts_options: {},
           logging_enabled: false,

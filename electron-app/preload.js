@@ -1,4 +1,19 @@
+// The Tauri host provides these bindings before the renderer loads.
 const { contextBridge, ipcRenderer } = require("electron");
+let lastWake = 0;
+window.addEventListener("pointerdown", () => {
+  if (Date.now() - lastWake < 30000) return;
+  lastWake = Date.now();
+  ipcRenderer.send("resident:prepare");
+}, {capture:true,passive:true});
+
+// Release composited surfaces without unloading the document, drafts or audio.
+ipcRenderer.on("resident:visuals", (_event, visible) => {
+  const root = document.documentElement;
+  if (!root) return;
+  if (visible) root.style.removeProperty("content-visibility");
+  else root.style.contentVisibility = "hidden";
+});
 
 contextBridge.exposeInMainWorld("desktopWindow", {
   onPointer: (callback) => {

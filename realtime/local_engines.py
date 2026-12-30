@@ -82,12 +82,12 @@ class Moss:
                 graph_root = self.tts_meta_path.parent
                 if os.getenv("JARVIS_MOSS_INT8","1")!="0" and (LAB/"cpu-int8/jarvis_text_step.onnx").is_file():
                     graph_root = LAB/"cpu-int8"
-                return {
-                    "decode": self._session(graph_root/"jarvis_text_step.onnx"),
-                    "local_fixed_sampled_frame": self._session(
-                        graph_root/self.tts_meta["files"]["local_fixed_sampled_frame"]),
-                    "codec_decode_step": self._session(self.codec_meta_path.parent/self.codec_meta["files"]["decode_step"]),
+                graphs = {
+                    "decode": graph_root/"jarvis_text_step.onnx",
+                    "local_fixed_sampled_frame": graph_root/self.tts_meta["files"]["local_fixed_sampled_frame"],
+                    "codec_decode_step": self.codec_meta_path.parent/self.codec_meta["files"]["decode_step"],
                 }
+                return {key: self._session(path) for key, path in graphs.items()}
         self.model = VoiceRuntime(LAB, thread_count=threads)
         self.tokenizer = sentencepiece.SentencePieceProcessor(
             model_file=str(LAB/"MOSS-TTS-Nano-100M-ONNX/tokenizer.model"))

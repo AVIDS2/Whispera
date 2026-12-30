@@ -1,10 +1,10 @@
-import { memo, useState } from "react"
+import { lazy, memo, Suspense, useState } from "react"
 import { Check, Copy, RotateCcw, Pencil } from "lucide-react"
-import { Streamdown } from "streamdown"
 import { JarvisLogo } from "@/components/ui/jarvis-logo"
 import type { ConversationMessage } from "@/lib/realtime-store"
 import "./conversation.css"
 
+const Streamdown = lazy(() => import("streamdown").then(module => ({default:module.Streamdown})))
 const clock = new Intl.DateTimeFormat("zh-CN",{hour:"2-digit",minute:"2-digit"})
 const omit = ["img","iframe","audio","video","script","style","object","embed","form","input","svg","source","link","meta"]
 const components = { a: ({children}:{children?:React.ReactNode}) => <span>{children}</span> }
@@ -14,8 +14,10 @@ type Props = {
 }
 
 const Answer=memo(function Answer({text,streaming}:{text:string;streaming:boolean}){
-  return streaming?<span className="chat-partial">{text}</span>:
+  const plain = <span className="chat-partial">{text}</span>
+  return streaming ? plain : <Suspense fallback={plain}>
     <Streamdown controls={false} isAnimating={false} skipHtml disallowedElements={omit} components={components}>{text}</Streamdown>
+  </Suspense>
 })
 
 export const ChatBubble=memo(function ChatBubble({message:m,retry,edit,locked,replace,limit}:Props){

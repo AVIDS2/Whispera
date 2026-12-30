@@ -14,7 +14,7 @@ from urllib.parse import urlsplit
 import numpy as np
 import requests
 
-ROOT = Path(__file__).resolve().parents[2] / "jarvis/runtime/models"
+ROOT = Path(os.environ.get("QILO_TEST_PROFILE") or Path(__file__).resolve().parents[2] / "jarvis/runtime") / "models"
 KINDS = {"asr": "transcriptions", "tts": "speech"}
 
 
@@ -111,7 +111,12 @@ def settings(m):
 
 
 def configured(kind):
+    mode = os.getenv("QILO_VOICE_MODE")
+    if mode == "local":
+        return None
     cfg = load(kind)
+    if not cfg and mode in ("cloud","balanced"):
+        raise RuntimeError("Missing "+kind+" API configuration")
     return ApiSpeech(kind, cfg) if cfg else None
 
 

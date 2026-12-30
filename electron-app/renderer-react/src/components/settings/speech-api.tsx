@@ -82,7 +82,8 @@ export function SpeechRow({kind,change,builtin}:{kind:Kind;builtin:string;change
       if(!r.ok||!r.data)throw Error()
       if(op==="test"){show("连接正常 · "+r.data.ms+" ms"+(changed?"，尚未启用":""));return}
       setCurrent(r.data);setDraft(r.data);change(kind,r.data.model||"");key("")
-      show((op==="remove"?"已移除接口":"已验证并保存")+(mobile?"，下一轮生效":"，退出托盘并重新打开后生效"))
+      if(!mobile)window.dispatchEvent(new Event("qilo:voice-config"))
+      show((op==="remove"?"已移除接口":"已验证并保存")+(mobile?"，下一轮生效":"。本地模式不会发送至云端，已连接的语音需重新启动。"))
     }catch{fail(true);show("操作失败，原配置保留。请核对地址、密钥、模型和返回格式。")}
     finally{setBusy(undefined)}
   }
@@ -106,8 +107,8 @@ export function SpeechRow({kind,change,builtin}:{kind:Kind;builtin:string;change
     <Actions {...{busy,valid,changed,message,error,run}}
       disclosure={tts?"将朗读内容发给服务商，可能计费":"将录音发给服务商，可能计费"}
       details={(tts?"通过 /audio/speech 请求单声道 PCM16。未标注采样率时按 24 kHz 播放。测试会合成「你好」。":"断句后将 WAV 录音发往 /audio/transcriptions，读取 JSON。测试用一秒静音。")+
-        (mobile?"密钥保存在手机，仅支持 HTTPS。使用手机语音时生效，仍需本地语音包。":"密钥由 Windows 加密保存。使用 HTTPS 或本机回环 HTTP。启用后优先于内置引擎。")}
+        (mobile?"密钥保存在手机，仅支持 HTTPS。识别和合成都用云端时，按住说话无需下载语音包。连续对话仍需本地字幕模型。":"密钥由 Windows 加密保存。使用 HTTPS 或本机回环 HTTP。启用后优先于内置引擎。")}
       extra={(current?.baseUrl||!current&&error)&&<button className="model-forget" disabled={!!busy}
-        onClick={()=>confirm?run("remove"):ask(true)}>{confirm?"确认删除此接口和密钥":"恢复内置引擎"}</button>}/>
+        onClick={()=>confirm?run("remove"):ask(true)}>{confirm?"确认删除此接口和密钥":mobile?"恢复内置引擎":"移除接口"}</button>}/>
   </Editor>
 }

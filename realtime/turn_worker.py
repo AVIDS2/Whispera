@@ -8,7 +8,7 @@ ROOT = Path(__file__).resolve().parents[2] / "jarvis/runtime/voice-lab/duplex-v0
 FRAME = 1280
 
 
-def load(quantize=False, threads=3):
+def load(quantize=False, threads=3, *, original=False):
     import torch
     torch.set_num_threads(threads)
     sys.path.insert(0, str(ROOT))
@@ -17,6 +17,15 @@ def load(quantize=False, threads=3):
     if LABELS != ["WAIT", "START", "STOP", "BACKCHANNEL"]:
         raise RuntimeError("unexpected controller labels")
     ck = ROOT/"checkpoints"
+    if quantize and not original:
+        if __package__:
+            from .turn_pack import verified, load_compact
+        else:
+            from turn_pack import verified, load_compact
+        if verified(ROOT):
+            return load_compact(ROOT)
+    if not (ck/"controller.safetensors").is_file():
+        raise RuntimeError("Run setup-local-voice.ps1 -KeepFullTurn to restore original weights")
     model = DuplexController(ck/"encoder.safetensors", ck/"controller.safetensors", device="cpu")
     if quantize:
         # Leave the input projections in float. The encoder uses their
@@ -49,4 +58,19 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    if sys.argv[1:] == ["--check-pack"]:
+        from turn_pack import verified
+        if not verified(ROOT):
+            raise RuntimeError("Missing or invalid compact controller")
+        model = load(True)
+        state = model.new_session()
+        for _ in range(3):
+            result = model.step(state, np.zeros(FRAME, "f"), np.zeros(FRAME, "f"))
+            if result.shape != (4,) or not np.isfinite(result).all():
+                raise RuntimeError("Invalid controller probabilities")
+    elif sys.argv[1:] == ["--pack"]:
+        from turn_pack import build, verified
+        if not verified(ROOT):
+            build(ROOT, load(True, original=True))
+    else:
+        main()

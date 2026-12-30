@@ -2,6 +2,7 @@ import { useEffect, useState } from "react"
 import { ChevronRight, MessagesSquare } from "lucide-react"
 import { mobile, phoneSend, useRealtimeStore } from "@/lib/realtime-store"
 import "./model-panel.css"
+import { VoiceProfiles } from "./voice-profiles"
 
 type Model = {id:string;name:string;context:number}
 type Provider = {id:string;name:string;preferred:string;baseUrl?:string;models:Model[];configured:boolean;custom:boolean}
@@ -36,7 +37,7 @@ async function request(m:Request):Promise<Result>{
 }
 
 export function ModelPanel({devices}:{devices:()=>void}){
-  const {phone,phoneVoice}=useRealtimeStore()
+  const {phone,phoneVoice,backend}=useRealtimeStore()
   const enabled=!mobile||!!(phone?.cloud&&phoneVoice)
   const [profile,setProfile]=useState<Profile>()
   const [id,select]=useState("")
@@ -94,6 +95,7 @@ export function ModelPanel({devices}:{devices:()=>void}){
   ]
   const matches=options.filter(o=>(o.name+" "+o.id).toLowerCase().includes(query.toLowerCase().trim()))
   return <section className="model-hub">
+    {!mobile&&<VoiceProfiles/>}
     <div className="api-section">{title}</div>
     <div className="api-list">
       {open&&provider&&profile?<Editor kind="text" back={close} busy={!!working}>
@@ -139,13 +141,13 @@ export function ModelPanel({devices}:{devices:()=>void}){
       <span>对话模型<small>{provider?current?.name||model:failed?"暂时无法读取，点击重试":"正在读取…"}</small></span>
       <ChevronRight/>
     </button>}
-    {(!mobile||phone?.portable)&&<>
+    {(!mobile||phone?.portable)&&backend.profile!=="local"&&<>
       <SpeechRow kind="asr" builtin={builtins.asr} change={change}/>
       <SpeechRow kind="tts" builtin={builtins.tts} change={change}/>
     </>}
     </div>
     {mobile&&<button className="device-entry" onClick={devices}>设备管理<ChevronRight/></button>}
     {mobile&&<p className="pane-note">{phone?.pcSpeech?"当前使用电脑的语音设置":"手机语音 · 支持连续对话和打断"}</p>}
-    {!mobile&&<RuntimeSettingsPanel custom={speech} onBuiltins={setBuiltins}/>}
+    {!mobile&&<RuntimeSettingsPanel key={backend.profile+JSON.stringify(backend.missing)} custom={backend.profile==="local"?{asr:"",tts:""}:speech} onBuiltins={setBuiltins}/>}
   </section>
 }

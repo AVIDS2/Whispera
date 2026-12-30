@@ -1,0 +1,32 @@
+{
+  "productName": "Qilo",
+  "version": "0.9.2",
+  "identifier": "io.avids.qilo",
+  "build": {
+    "frontendDist": "../renderer-react/dist"
+  },
+  "app": {
+    "windows": [],
+    "withGlobalTauri": true,
+    "security": {
+      "capabilities": [
+        {
+          "identifier": "main-cap",
+          "windows": [
+            "main"
+          ],
+          "permissions": [
+            "core:event:allow-listen",
+            "core:event:allow-unlisten"
+          ]
+        }
+      ]
+    }
+  },
+  "bundle": {
+    "active": false,
+    "icon": [
+      "../build/icon.ico"
+    ]
+  }
+}

@@ -1,4 +1,6 @@
-const { app, BrowserWindow, Tray, Menu, ipcMain, shell, dialog, powerMonitor, screen } = require("electron");
+const nativeHost = !process.versions.electron && process.env.QILO_NATIVE==="1" ? require("./native-host.cjs") : null
+const { app, BrowserWindow, Tray, Menu, ipcMain, shell, dialog, powerMonitor, screen } = nativeHost || require("electron");
+function localView(sender){return nativeHost ? sender===nativeHost.view.webContents : sender.getURL().startsWith("file:")}
 const { spawn, spawnSync, execFile } = require("child_process");
 const fs = require("fs");
 const path = require("path");
@@ -25,7 +27,7 @@ const REALTIME_LLM_TIMEOUT_SECONDS = Number.isFinite(configuredRealtimeLlmTimeou
   ? Math.max(10, configuredRealtimeLlmTimeoutSeconds)
   : 75;
 const DEV_REPO_ROOT = path.resolve(__dirname, "..");
-const PACKAGED_BUNDLE_ROOT = path.join(process.resourcesPath, "app-bundle");
+const PACKAGED_BUNDLE_ROOT = path.join(process.resourcesPath || __dirname, "app-bundle");
 const PACKAGED_APP_ROOT = path.dirname(process.execPath);
 const REPO_ROOT = app.isPackaged ? PACKAGED_BUNDLE_ROOT : DEV_REPO_ROOT;
 const APP_ROOT = app.isPackaged ? PACKAGED_APP_ROOT : DEV_REPO_ROOT;
@@ -40,11 +42,20 @@ const WINDOW_ICON_PATH = path.join(__dirname, "build", "icon.ico");
 // Chromium GPU composition can blank the whole Electron surface while the
 // backend keeps running. Keep software composition opt-in so the Web debug UI
 // can retain its normal GPU path, while the desktop launcher can opt out.
-if (disableHardwareGpu) {
+if (disableHardwareGpu && !nativeHost) {
   app.disableHardwareAcceleration();
 }
 
-const hasSingleInstanceLock = app.requestSingleInstanceLock();
+const runtimeRoot=path.resolve(REPO_ROOT,"../jarvis/runtime")
+const profileDir=process.env.QILO_TEST_PROFILE||runtimeRoot
+const profiles=require("./voice-profile.cjs").profiles(runtimeRoot,profileDir)
+function isTextOnlyInstall() {
+  return !!JARVIS_BRIDGE_URL && profiles.read().missing.length>0
+}
+
+const resident = require("./resident.cjs");
+if(!nativeHost)resident.configure(app);
+const hasSingleInstanceLock = nativeHost || app.requestSingleInstanceLock();
 if (!hasSingleInstanceLock) {
   app.quit();
 } else {
@@ -54,7 +65,7 @@ if (!hasSingleInstanceLock) {
       // The hidden supervisor may relaunch the shortcut after a managed voice
       // child exits. Electron's single-instance lock keeps this process alive,
       // so explicitly re-run the idempotent service start path here.
-      void startVoiceServices().catch((error) => {
+      if (!isTextOnlyInstall()) void startVoiceServices().catch((error) => {
         console.error(`second-instance voice recovery failed: ${error.message}`);
         sendServiceEvent("start.error", { message: error.message });
       });
@@ -721,6 +732,8 @@ function setVoiceLoggingEnabled(enabled) {
 }
 
 function resolvePythonExecutable() {
+  const installed=path.join(runtimeRoot,"pipecat-env/Scripts/python.exe")
+  if(JARVIS_BRIDGE_URL&&fs.existsSync(installed))return installed
   if (process.env.MINIMIND_PYTHON) {
     return process.env.MINIMIND_PYTHON;
   }
@@ -890,6 +903,18 @@ async function checkMemoryReady() {
 }
 
 async function checkRealtimeReady(expectedTimeoutSeconds = null) {
+  // Windows can spend seconds retransmitting on an unopened loopback port.
+  // Only bound the connect phase. Once connected keep the normal HTTP budget.
+  if(nativeHost && backendEndpoint.hostname==="127.0.0.1"){
+    const listening=await new Promise(resolve=>{
+      const s=require("node:net").connect(Number(backendEndpoint.port),"127.0.0.1")
+      const finish=ok=>{s.destroy();resolve(ok)}
+      s.setTimeout(120,()=>finish(false))
+      s.once("error",()=>finish(false))
+      s.once("connect",()=>finish(true))
+    })
+    if(!listening)return null
+  }
   const result = await fetchJson(`${backendEndpoint.origin}/health`);
   if (!result.ok) {
     return null;
@@ -911,6 +936,7 @@ async function warmupRealtimeModels(ttsOptions = null) {
   sendServiceEvent("warmup.begin", { service: "realtime", stage: "models", url: `${backendEndpoint.origin}/warmup` });
   const result = await postJson(`${backendEndpoint.origin}/warmup`, {
     force: false,
+    background_voice: Boolean(nativeHost),
     tts_options: ttsOptions || undefined,
   });
   if (!result.ok || !result.data || result.data.ok === false) {
@@ -962,7 +988,7 @@ async function waitForReady(service, name, checkReady, childGetter, timeoutMs = 
     }
 
     lastError = `${service} is not ready yet`;
-    await delay(1000);
+    await delay(nativeHost && name==="realtime" && Date.now()-startedAt<10000 ? 100 : 1000);
   }
 
   throw new Error(`${lastError || service} after ${Math.round(timeoutMs / 1000)}s`);
@@ -976,6 +1002,8 @@ function spawnManagedService(name, command, args, cwd, extraEnv = null) {
   sendServiceEvent("process.start", { service: name, command, args, cwd, logFile });
   const childEnv = {
     ...process.env,
+    // Avoid a full BLAS worker pool alongside the realtime ONNX sessions.
+    ...(name === "realtime" ? { OPENBLAS_NUM_THREADS: "1", MKL_NUM_THREADS: "1", PYTHONDONTWRITEBYTECODE: "1" } : {}),
     PYTHONUTF8: "1",
     PYTHONIOENCODING: "utf-8",
     ...(extraEnv || {}),
@@ -1141,15 +1169,24 @@ function buildRealtimeArgs(pythonExecutable, llmOptions) {
 
   const invocation = buildPythonInvocation(pythonExecutable, args);
   // API key travels via env, not argv, so it never appears in launch logs.
-  invocation.env = llmOptions.apiKey ? { MINIMIND_LLM_API_KEY: llmOptions.apiKey } : null;
+  invocation.env = llmOptions.apiKey ? { MINIMIND_LLM_API_KEY: llmOptions.apiKey } : {};
+  if(JARVIS_BRIDGE_URL){
+    const {profile,missing}=profiles.read()
+    if(missing.length)throw Error("请先配置"+missing.join("、"))
+    Object.assign(invocation.env,{QILO_VOICE_MODE:profile,JARVIS_VOICE_PROFILE:"streaming",
+      JARVIS_STREAMING_TTS:"melo",JARVIS_TURN_CONTROLLER:profile==="cloud"?"0":"1"})
+    if(profile==="local")invocation.env.JARVIS_ALLOW_CLOUD_TTS="0"
+  }
   return invocation;
 }
 
 async function startVoiceServices(ttsOptions = null) {
+  if(isTextOnlyInstall())throw Error("请先在模型与语音设置中完成配置")
   if (serviceStartPromise) {
     return serviceStartPromise;
   }
 
+  if(nativeHost && ttsOptions && isChildRunning(managedServices.realtime) && ttsOptions.preloadOnly) return getVoiceServicesStatus();
   serviceStartPromise = (async () => {
     try {
       const pythonExecutable = resolvePythonExecutable();
@@ -1191,6 +1228,8 @@ async function startVoiceServices(ttsOptions = null) {
       }
 
       let realtimeReady = await checkRealtimeReady(REALTIME_LLM_TIMEOUT_SECONDS);
+      if(realtimeReady && JARVIS_BRIDGE_URL && realtimeReady.data?.profile!==profiles.read().profile)
+        throw Error("当前语音服务使用其他模式，请退出旧服务后再试")
       if (realtimeReady) {
         sendServiceEvent("service.ready", { service: "realtime", mode: "external", url: backendEndpoint.origin });
       } else {
@@ -1494,6 +1533,7 @@ ipcMain.on("character:follow", (event, enabled) => {
   }, 40);
 });
 
+let parkedBounds = null;
 function createWindow() {
   const jarvisWebUrl = getJarvisWebUrl();
   const reactRenderer = getReactRendererTarget();
@@ -1512,6 +1552,7 @@ function createWindow() {
   mainWindow = new BrowserWindow({
     width: 1440,
     height: 920,
+    ...(parkedBounds?.bounds || {}),
     minWidth: 1180,
     minHeight: 760,
     frame: !jarvisWebUrl,
@@ -1531,7 +1572,36 @@ function createWindow() {
     }
   });
 
+  // Warm local recall while the user is composing, never on health polls.
+  const created = mainWindow;
+  const restoreMaximized = parkedBounds?.maximized;
+  parkedBounds = null;
+  resident.attach(created, () => isTextOnlyInstall() && !JARVIS_WEB_URL && !managedServices.realtime, () => {
+    if (created !== mainWindow || !tray || tray.isDestroyed() || quitRequested || JARVIS_WEB_URL ||
+        managedServices.realtime || serviceStartPromise || serviceStopPromise ||
+        !created.webContents.getURL().startsWith("file:")) return;
+    parkedBounds = {bounds:created.getNormalBounds(), maximized:created.isMaximized()};
+    created.destroy();
+  });
+  let lastPrepare = 0;
+  function prepareRecall() {
+    if (Date.now() - lastPrepare < 30000) return;
+    lastPrepare = Date.now();
+    if (JARVIS_BRIDGE_URL && !JARVIS_WEB_URL) {
+      void requestJarvisBridge("/v1/memory/prepare", {
+        method: "POST", headers: { "X-Qilo-Desktop": "1" },
+      }).catch(() => {});
+    }
+  }
+  mainWindow.on("focus", prepareRecall);
+  mainWindow.webContents.on("before-input-event", prepareRecall);
+  const onPrepare = event => {
+    if (event.sender === created.webContents && event.senderFrame === created.webContents.mainFrame) prepareRecall();
+  };
+  ipcMain.on("resident:prepare", onPrepare);
+  created.once("closed", () => ipcMain.removeListener("resident:prepare", onPrepare));
   mainWindow.once("ready-to-show", () => {
+    if (restoreMaximized) mainWindow.maximize();
     mainWindow.show();
   });
 
@@ -1669,35 +1739,50 @@ app.whenReady().then(() => {
     return speech.save(values)
   })
   const qiloHome = path.resolve(REPO_ROOT,"../jarvis")
-  const textOnly = !!JARVIS_BRIDGE_URL && !fs.existsSync(path.join(qiloHome,"runtime/streaming.enabled")) &&
-    fs.existsSync(path.join(qiloHome,"runtime/desktop-installed"))
+  const textOnly = isTextOnlyInstall()
   let components
   ipcMain.handle("qilo:components",async(event,op)=>{
     if(event.sender !== mainWindow?.webContents || JARVIS_WEB_URL)throw Error("Desktop only")
     components ||= require("./components.cjs").componentManager(qiloHome,dialog,shell)
-    return components(mainWindow,op)
+    if(typeof op==="string"&&op.startsWith("mode:")){
+      if(serviceStartPromise||serviceStopPromise)throw Error("请等语音服务就绪后再切换")
+      const info=await components(mainWindow,"read")
+      if(info.job)throw Error("请等待下载完成")
+      if(isChildRunning(managedServices.realtime)){
+        const current=await fetchJson(backendEndpoint.origin+"/health")
+        if(!current.ok||current.data?.voice_active||current.data?.connections)throw Error("请先结束当前语音连接")
+        await stopVoiceServices()
+      }
+      profiles.save(op.slice(5))
+      op="read"
+    }
+    if(op==="voice"&&!fs.existsSync(path.join(profileDir,"voice-profile.json"))&&profiles.read().profile==="cloud"){
+      // Downloading voice packs from Storage must not switch a cloud user's routing.
+      profiles.save("cloud")
+    }
+    return {...await components(mainWindow,op),...profiles.read()}
   })
   const textPrompt=require("./text-stream.cjs").textStream("http://127.0.0.1:"+Number(process.env.JARVIS_PORT||3030),
     data=>mainWindow?.webContents.send("qilo:text-event",data))
   ipcMain.on("qilo:text",(event,message)=>{
     if(event.sender===mainWindow?.webContents && event.senderFrame===event.sender.mainFrame &&
-       event.sender.getURL().startsWith("file:") && !JARVIS_WEB_URL)void textPrompt(message)
+       localView(event.sender) && !JARVIS_WEB_URL)void textPrompt(message)
   })
   ipcMain.handle("backend:get-config", () => {
     const bridgeManaged = Boolean(JARVIS_BRIDGE_URL);
     const llmConfig = bridgeManaged ? null : loadLlmConfig();
     return {
-      textOnly,
+      textOnly:isTextOnlyInstall(), ...profiles.read(),
       needsMobile:fs.existsSync(path.join(qiloHome,"runtime/compact-base"))&&!fs.existsSync(path.join(qiloHome,"runtime/mobile-env/mobile.ready")),
       httpBase: BACKEND_HTTP_BASE,
       wsUrl: BACKEND_WS_URL,
       bridgeUrl: JARVIS_BRIDGE_URL,
       bridgeManaged,
-      streamingVoice: process.env.JARVIS_VOICE_PROFILE === "streaming",
+      streamingVoice: bridgeManaged || process.env.JARVIS_VOICE_PROFILE === "streaming",
       finalAsr: process.env.JARVIS_ASR_REFINE !== "0" && fs.existsSync(path.join(
         process.env.JARVIS_FINAL_ASR_DIR || path.resolve(REPO_ROOT, "../jarvis/runtime/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2024-07-17"),
         "model.int8.onnx")),
-      localSpeech: process.env.JARVIS_STREAMING_TTS === "melo",
+      localSpeech: profiles.read().voice,
       llmMode: bridgeManaged ? "bridge" : (llmConfig?.mode || "local"),
       llmModel: bridgeManaged ? JARVIS_BRIDGE_MODEL : (llmConfig?.api?.model || ""),
       asrMode: String(process.env.MINIMIND_ASR_MODE || "local").toLowerCase(),
@@ -1846,12 +1931,22 @@ app.whenReady().then(() => {
     return saveAssetsRoot(null);
   });
 
-  createWindow();
-  createTray();
+  if(nativeHost){
+    mainWindow=nativeHost.view
+    let last=0
+    ipcMain.on("resident:prepare",()=>{
+      if(!JARVIS_BRIDGE_URL||Date.now()-last<30000)return
+      last=Date.now()
+      void requestJarvisBridge("/v1/memory/prepare",{method:"POST",headers:{"X-Qilo-Desktop":"1"}}).catch(()=>{})
+    })
+  }else{
+    createWindow();
+    createTray();
+  }
   if (!textOnly && !JARVIS_WEB_URL && process.env.JARVIS_PREWARM === "1") {
     void startVoiceServices().catch(() => sendServiceEvent("start.error", {service:"realtime"}));
   }
-  const personal = JARVIS_WEB_URL ? null : require("./personal.cjs").createPersonal(
+  const personal = JARVIS_WEB_URL || process.env.QILO_TEST_PROFILE ? null : require("./personal.cjs").createPersonal(
     path.resolve(REPO_ROOT,"../jarvis"),()=>mainWindow)
 
 
@@ -1865,13 +1960,13 @@ app.whenReady().then(() => {
   });
   ipcMain.handle("jarvis:models", (event, input) => {
     if (event.sender !== mainWindow?.webContents || event.senderFrame !== event.sender.mainFrame ||
-        JARVIS_WEB_URL || !event.sender.getURL().startsWith("file:") ||
+        JARVIS_WEB_URL || !localView(event.sender) ||
         !["models","test","apply","remove","speechApi"].includes(input?.type)) return {ok:false};
     const dir = path.resolve(REPO_ROOT,"../jarvis");
     if(input.type==="speechApi"){
       if(!["asr","tts"].includes(input.kind))return {ok:false};
       // Opening settings with built-in speech should not start two Python processes.
-      if(input.op==="read"&&!fs.existsSync(path.join(dir,"runtime/models",input.kind+".profile"))){
+      if(input.op==="read"&&!fs.existsSync(path.join(profileDir,"models",input.kind+".profile"))){
         return {ok:true,data:{}};
       }
       const python=path.join(dir,"runtime/pipecat-env/Scripts/python.exe");
@@ -1901,7 +1996,7 @@ app.whenReady().then(() => {
   ipcMain.on("qilo:flow",(event,token,device)=>{
     const sender=event.sender;
     if(sender!==mainWindow?.webContents||event.senderFrame!==sender.mainFrame||
-       JARVIS_WEB_URL||!sender.getURL().startsWith("file:")||typeof token!=="string")return;
+       JARVIS_WEB_URL||!localView(sender)||typeof token!=="string")return;
     if(device===null){subscriptions.get(token)?.();return}
     if(typeof device!=="string"||!device||device.length>120)return;
     subscriptions.get(token)?.();
@@ -1942,7 +2037,10 @@ app.whenReady().then(() => {
   });
   ipcMain.handle("jarvis:kernel", async (event, input) => {
     if (event.sender !== mainWindow?.webContents || event.senderFrame !== mainWindow.webContents.mainFrame ||
-        JARVIS_WEB_URL || !event.sender.getURL().startsWith("file:")) return null;
+        JARVIS_WEB_URL || !localView(event.sender)) return null;
+    if(input?.op==="equipment"){
+      return require(path.join(qiloHome,"mesh/devices.cjs")).registry()(input)
+    }
     if(input?.op==="personal"&&personal){
       try{return await personal(input)}catch{return {error:"本机助手暂不可用"}}
     }
@@ -1967,7 +2065,7 @@ app.whenReady().then(() => {
         message:"允许此配对设备在独立分支修改 "+path.basename(pick.filePaths[0])+"？",
         detail:"选中的源码和必要的测试报错会发给桌面模型。建议仅做静态检查。信任项目测试将允许自动执行修改后的代码，可访问当前 Windows 用户的文件，请仅对完全可信的项目和设备启用。",
         buttons:["仅静态检查","信任 Python 测试","信任 Node 测试","取消"],defaultId:0,cancelId:3});
-      if(choose.response===3)return {cancelled:true};
+      if(![0,1,2].includes(choose.response))return {cancelled:true};
       input.file=pick.filePaths[0];input.tests=["syntax","python","node"][choose.response];
     }
     if(input.op==="drive"&&input.action==="upload"){
@@ -1990,7 +2088,7 @@ app.whenReady().then(() => {
   });
   ipcMain.handle("jarvis:computer-load", event => {
     if (event.sender !== mainWindow?.webContents || event.senderFrame !== event.sender.mainFrame ||
-        JARVIS_WEB_URL || !event.sender.getURL().startsWith("file:")) return null;
+        JARVIS_WEB_URL || !localView(event.sender)) return null;
     const os = require("node:os");
     let total=0, idle=0;
     for (const {times} of os.cpus()) {
@@ -2018,7 +2116,7 @@ app.whenReady().then(() => {
     });
   });
   ipcMain.handle("jarvis:phone-open", async event => {
-    if (event.sender !== mainWindow?.webContents || JARVIS_WEB_URL || !event.sender.getURL().startsWith("file:")) return;
+    if (event.sender !== mainWindow?.webContents || JARVIS_WEB_URL || !localView(event.sender)) return;
     const folder = path.join(process.env.LOCALAPPDATA || app.getPath("userData"), "JarvisMesh");
     const url = "http://127.0.0.1:19446/";
     const probe = () => fetch(url, {signal:AbortSignal.timeout(3500),redirect:"error"}).catch(()=>null);
@@ -2042,7 +2140,7 @@ app.whenReady().then(() => {
     if (!res.ok) throw new Error("Offline");
     fs.mkdirSync(folder,{recursive:true});
     fs.writeFileSync(path.join(folder,"current-session.txt"),getJarvisSessionId() || "");
-    if(!textOnly)void startVoiceServices().catch(() => sendServiceEvent("start.error", {service:"realtime"}));
+    if(!isTextOnlyInstall())void startVoiceServices().catch(() => sendServiceEvent("start.error", {service:"realtime"}));
     return shell.openExternal(url);
   });
   ipcMain.handle("jarvis:mesh-open", (event) => {

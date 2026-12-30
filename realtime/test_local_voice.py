@@ -9,9 +9,34 @@ from unittest.mock import patch
 import numpy as np
 
 from .duplex_tts import preferences
-from .local_voice import prefixes, prefer_short_voice
+from .local_voice import VoiceProcess, prefixes, prefer_short_voice
 from .local_engines import _ClauseTail, _EndOfClause
 from .overlap import OverlapGate
+
+
+class VoiceIdleTests(unittest.IsolatedAsyncioTestCase):
+    async def test_idle_restart_and_active_lease(self):
+        from unittest.mock import AsyncMock
+        voice = VoiceProcess(idle_seconds=.02)
+        def worker():
+            proc = AsyncMock()
+            proc.returncode = None
+            proc.stdout.readline.return_value = b"ready\n"
+            return proc
+        with patch("realtime.local_voice.launch_worker", side_effect=[worker(), worker()]) as launch, \
+             patch("realtime.local_voice.shutdown", new_callable=AsyncMock):
+            await voice.warm("moss")
+            first = voice.proc
+            async with voice._lease("moss"):
+                await asyncio.sleep(.06)
+                self.assertIs(voice.proc, first)
+            await asyncio.sleep(.06)
+            self.assertIsNone(voice.proc)
+            voice.prime("moss")
+            await voice.priming
+            self.assertIsNot(voice.proc, first)
+            self.assertEqual(launch.call_count, 2)
+            await voice.stop()
 
 
 class LocalSelection(unittest.TestCase):

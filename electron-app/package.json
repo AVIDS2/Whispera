@@ -2,105 +2,22 @@
   "name": "whispera-desktop",
   "productName": "Whispera",
   "version": "0.2.0",
-  "description": "Electron frontend for the realtime voice assistant refactor.",
+  "description": "Qilo desktop · Tauri, WebView2 and React",
   "private": true,
   "main": "main.js",
   "type": "commonjs",
   "scripts": {
-    "dev": "electron .",
-    "start": "electron .",
+    "dev": "npm run build:desktop && npm start",
+    "start": "powershell.exe -NoProfile -File ../../jarvis/run.ps1 -Ui react",
+    "start:legacy": "electron .",
+    "build:desktop": "powershell.exe -NoProfile -File ../../jarvis/distribution/Build-Desktop.ps1",
     "build:react": "npm --prefix renderer-react run build",
-    "start:react": "node scripts/start_react.js",
-    "pack": "npm run build:react && node ./scripts/ensure_compiled_backend.js && electron-builder --dir",
-    "dist": "npm run build:react && node ./scripts/ensure_compiled_backend.js && electron-builder --dir"
+    "start:react": "npm start",
+    "pack": "npm run build:desktop",
+    "dist": "npm run build:desktop"
   },
   "dependencies": {
     "material-symbols": "^0.46.0",
     "three": "^0.179.1"
-  },
-  "devDependencies": {
-    "electron": "^31.0.0",
-    "electron-builder": "^24.13.3"
-  },
-  "build": {
-    "appId": "com.whispera.desktop",
-    "productName": "Whispera",
-    "directories": {
-      "output": "dist",
-      "buildResources": "build"
-    },
-    "files": [
-      "main.js",
-      "preload.js",
-      "speech-settings.cjs",
-      "build/**/*",
-      "renderer/**/*",
-      "renderer-react/dist/**/*",
-      "package.json"
-    ],
-    "asar": true,
-    "extraResources": [
-      {
-        "from": "../build/compiled-backend/realtime",
-        "to": "app-bundle/realtime"
-      },
-      {
-        "from": "../build/compiled-backend/llm-module",
-        "to": "app-bundle/llm-module",
-        "filter": [
-          "**/*",
-          "!llama/bin{,/**/*}"
-        ]
-      },
-      {
-        "from": "../torchaudio",
-        "to": "app-bundle/torchaudio"
-      },
-      {
-        "from": "../build/compiled-backend/voxcpm-tts-streaming-module",
-        "to": "app-bundle/voxcpm-tts-streaming-module",
-        "filter": [
-          "**/*",
-          "!models{,/**/*}"
-        ]
-      },
-      {
-        "from": "../requirements.txt",
-        "to": "app-bundle/requirements.txt"
-      },
-      {
-        "from": "../requirements-mem0.txt",
-        "to": "app-bundle/requirements-mem0.txt"
-      },
-      {
-        "from": "../model/vad",
-        "to": "app-bundle/model/vad"
-      },
-      {
-        "from": "../runtime",
-        "to": "app-bundle/runtime",
-        "filter": [
-          "**/*",
-          "!*.zip"
-        ]
-      }
-    ],
-    "extraFiles": [
-      {
-        "from": "../distribution-assets",
-        "to": "assets"
-      }
-    ],
-    "win": {
-      "icon": "build/icon.ico",
-      "target": [
-        {
-          "target": "dir",
-          "arch": [
-            "x64"
-          ]
-        }
-      ]
-    }
   }
 }

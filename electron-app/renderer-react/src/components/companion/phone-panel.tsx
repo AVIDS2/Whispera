@@ -21,7 +21,7 @@ export function PhonePanel(){
   useEffect(()=>{setConfirm(false);setTab("设备");setCode("");setNote("")},[serviceReady])
   if(!serviceReady||!s)return <div className="phone-page setup-phone">
     {unpaired?<><h2>连接你的设备</h2>
-      <p>先在电脑端点击「连接手机」，选择连接方式并生成二维码。</p>
+      <p>电脑上打开栖络，点「连接手机」。选择下方任一种方式，在电脑上生成二维码，五分钟内扫码。</p>
       <div className="pair-guides" role="group" aria-label="连接方式说明">
         <button aria-pressed={guide==="portable"} onClick={()=>setGuide("portable")}><Cloud/>随身模式</button>
         <button aria-pressed={guide==="lan"} onClick={()=>setGuide("lan")}><Monitor/>同一 Wi-Fi</button>
@@ -55,7 +55,7 @@ export function PhonePanel(){
         <div>{s.pcSpeech?<Monitor/>:<Smartphone/>}实时语音<span>{s.pcSpeech?"电脑":"手机"}</span></div>
       </div>}
       {s.portable&&phoneVoice&&s.desktopVoice&&<button onClick={()=>native("pcSpeech",s.pcSpeech?"off":"on")}>{s.pcSpeech?"切回手机语音":"切换到电脑语音与工具"}</button>}
-      {s.lan&&<p>{s.desktopVoice?"电脑语音可用":"正在等待电脑语音服务"}<br/>请保持电脑在线。切换随身模式需先解除配对，再扫描电脑生成的随身码。</p>}
+      {s.lan&&<p>{s.desktopVoice?"电脑语音可用":"可先用文字对话。语音需在电脑端单独开启。"}<br/>请保持电脑在线。切换随身模式需先解除配对，再扫描电脑生成的随身码。</p>}
       {!s.lan&&s.board&&<><p>开发板芯片 {e?.soc_c??"—"} °C　·　可用 {e?.free_mb??"—"} MiB</p>
       <p>{e?.c3&&"传感器在线 · "}{phoneVoice?"语音已授权":"仅授权任务"}</p></>}
       <button onClick={()=>native("pause")}>暂停连接</button>

@@ -18,6 +18,14 @@ class FakeTurn:
 
 
 class StreamingTest(unittest.IsolatedAsyncioTestCase):
+    def test_missing_melo_dictionary_cannot_pass_warmup(self):
+        import tempfile
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as tmp, patch.dict("os.environ", JARVIS_MELO_DIR=tmp), \
+                patch.dict("sys.modules", sherpa_onnx=SimpleNamespace()):
+            with self.assertRaisesRegex(RuntimeError, "lexicon.txt"):
+                LocalSpeech()
+
     def test_short_voice_context_does_not_change_units_or_codes(self):
         for text, spoken in (("0", "零"), ("08", "零八"), ("10", "十"), ("12。", "十二"),
                              ("32", "三十二"), ("Apple", "Apple"), ("蓝色", "蓝色")):

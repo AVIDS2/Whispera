@@ -1,6 +1,7 @@
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto'),http=require('node:http')
 const {execFile}=require('node:child_process')
-const {app,clipboard,Notification,dialog,powerMonitor,desktopCapturer}=require('electron')
+const platform=process.versions.electron?require('electron'):require('./native-host.cjs')
+const {app,clipboard,Notification,dialog,powerMonitor,desktopCapturer}=platform
 
 exports.createPersonal=function(root,windowForEvents){
   const folder=path.join(app.getPath('userData'),'config')
@@ -99,7 +100,7 @@ exports.createPersonal=function(root,windowForEvents){
       if(idle==='active'){
         if(wasIdle&&cfg.return)queue('return','重新使用电脑')
         if(cfg.clipboard&&cfg.apps?.trim()){
-          const value=clipboard.readText().trim()
+          const value=(await clipboard.readText()).trim()
           if(lastClipboard!==undefined&&value!==lastClipboard&&value.length<=400)queue('clipboard',value)
           lastClipboard=value
         }
@@ -170,7 +171,7 @@ exports.createPersonal=function(root,windowForEvents){
       if(ask.response!==1)return {cancelled:true}
       await new Promise(ok=>setTimeout(ok,3000))
       if(powerMonitor.getSystemIdleState(90)==='locked')return {error:'屏幕已锁定'}
-      const display=require('electron').screen.getPrimaryDisplay()
+      const display=platform.screen.getPrimaryDisplay()
       const sources=await desktopCapturer.getSources({types:['screen'],thumbnailSize:{width:1600,height:1200}})
       const source=sources.find(x=>x.display_id===String(display.id))||(sources.length===1?sources[0]:null)
       if(!source)return {error:'无法读取主屏'}

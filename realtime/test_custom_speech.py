@@ -47,6 +47,17 @@ class CustomSpeech(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.enterContext(patch.object(api, 'ROOT', Path(tmp.name)))
 
+    def test_profile_routing(self):
+        for kind in ("asr", "tts"):
+            with patch.dict(os.environ, QILO_VOICE_MODE="local"), patch.object(api, "load") as load:
+                self.assertIsNone(api.configured(kind))
+                load.assert_not_called()
+            for mode in ("cloud", "balanced"):
+                with patch.dict(os.environ, QILO_VOICE_MODE=mode):
+                    with self.assertRaisesRegex(RuntimeError, "Missing "+kind):
+                        api.configured(kind)
+        self.assertFalse(self.server.calls)
+
     def test_sample_rate_negotiation(self):
         self.server.mime = "audio/pcm;rate=44100;channels=1"
         result = api.settings(dict(self.params, kind="tts", op="apply"))

@@ -135,7 +135,7 @@ export function TaskCenter({phone,page,onTasks,entry}:{entry?:{tab:string;shared
       onChange={e=>{setDevice(e.target.value);setData(undefined);setArg("")}}>
       {data.devices.map(d=><option key={d}>{d}</option>)}</select>}
     {error&&<div role="alert">{error}</div>}
-    {!center&&desktop&&view==="实时"&&!busy&&!error&&<section className="ls-welcome"><Layers3/><strong>连接你的第一台设备</strong>
+    {!center&&desktop&&view==="实时"&&!busy&&!error&&<section className="ls-welcome"><Layers3/><strong>开启跨端任务</strong>
       <p>电脑可独立使用。手机可通过同一 Wi-Fi 扫码直连。需要共享任务时，再配置随身服务。</p>
       <button onClick={()=>void window.desktopApp?.phoneOpen?.().catch(()=>setError("设备中心未启动，请检查本机网关"))}><Smartphone/>连接手机</button>
     </section>}
